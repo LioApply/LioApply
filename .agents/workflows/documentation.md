@@ -18,7 +18,7 @@ packages/                  # Workspace package manifests (@lioapply/core, @lioap
 src/
   ├── packages/
   │     ├── core/          # @lioapply/core (createLioApply SDK, LioApplyCoreModule, System-One Classifier, Deduplication)
-  │     ├── providers/     # @lioapply/providers & subpath exports (@lioapply/providers/linkedin, /glassdoor, /remotar)
+  │     ├── providers/     # @lioapply/providers & subpath exports (@lioapply/providers/linkedin, /glassdoor, /remotar, /google-dork, ...)
   │     ├── cv/            # @lioapply/cv (createCvEngine SDK & LioApplyCvModule for ATS CV optimization + Typst PDF)
   │     └── mcp/           # @lioapply/mcp (Official Model Context Protocol JSON-RPC 2.0 server over stdio)
   ├── database/
@@ -160,6 +160,6 @@ When running in listener mode (`node dist/main.js --listen`), NestJS exposes the
 
 ### Programmatic SDK & NestJS DI (`@lioapply/*`)
 - `@lioapply/core`: `createLioApply(options)` (`scrapeJobs`, `classifyJobs`, `searchAndClassify`, `buildSystemOneClassificationState`, `optimizeCv`) and `LioApplyCoreModule.register(options)` exporting `ClassifierService` and the 5 provider services.
-- `@lioapply/providers`: `linkedin()`, `glassdoor()`, `remotar()`, `indeed()`, `remotive()`, `githubVagas()`, `weworkremotely()`, `rssFeed()`.
+- `@lioapply/providers`: `linkedin()`, `glassdoor()`, `remotar()`, `indeed()`, `remotive()`, `githubVagas()`, `weworkremotely()`, `rssFeed()`, `googleDork()` (backend nativo zero-key `ddg` + opcionais `brave`, `google-cse`, `searxng`).
 - `@lioapply/cv`: `typstCvEngine(options)` and `LioApplyCvModule.register()`.
 - `@lioapply/mcp`: `pnpm run mcp` starts the JSON-RPC 2.0 MCP server over stdio.

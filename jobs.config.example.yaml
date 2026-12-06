@@ -6,13 +6,14 @@
 # ==============================================================================
 
 search:
-  # Provedores ativos (linkedin | glassdoor | remotar | indeed | remotive | github-vagas | weworkremotely)
+  # Provedores ativos (linkedin | glassdoor | remotar | indeed | remotive | github-vagas | weworkremotely | google-dork)
   # providers:
   #   - "linkedin"
   #   - "remotar"
   #   - "github-vagas"
   #   - "remotive"
   #   - "indeed"
+  #   - "google-dork"
 
   # Termos de busca enviados aos provedores
   queries:

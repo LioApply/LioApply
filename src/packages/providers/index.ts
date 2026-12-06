@@ -3,6 +3,21 @@ import { LinkedinApifyService } from '../../services/Linkedin/linkedin-apify.ser
 import { PlaywrightService } from '../../services/playWrightService/scrapservice.service';
 import { createGithubVagasProvider, githubVagas, githubVagasProvider, parseGithubIssuesPayload } from './github-vagas';
 import { createGlassdoorProvider, glassdoor, glassdoorProvider } from './glassdoor';
+import {
+  buildBackendRequest,
+  buildDorkQueries,
+  canonicalizeDorkUrl,
+  createGoogleDorkProvider,
+  decodeDuckDuckGoUrl,
+  extractJobMetadataFromDorkResult,
+  googleDork,
+  googleDorkProvider,
+  parseBraveSearchPayload,
+  parseDuckDuckGoHtml,
+  parseGoogleCsePayload,
+  parseSearxngPayload,
+  resolveGoogleDorkBackend,
+} from './google-dork';
 import { createIndeedProvider, indeed, indeedProvider } from './indeed';
 import { createLinkedinProvider, linkedin, linkedinProvider } from './linkedin';
 import { createRemotarProvider, remotar, remotarProvider } from './remotar';
@@ -16,7 +31,8 @@ export type BuiltinProviderName =
   | 'indeed'
   | 'remotive'
   | 'github-vagas'
-  | 'weworkremotely';
+  | 'weworkremotely'
+  | 'google-dork';
 
 export const PROVIDER_REGISTRY: Record<BuiltinProviderName, IProviderConfig> = {
   linkedin: linkedinProvider,
@@ -26,6 +42,7 @@ export const PROVIDER_REGISTRY: Record<BuiltinProviderName, IProviderConfig> = {
   remotive: remotiveProvider,
   'github-vagas': githubVagasProvider,
   weworkremotely: weworkremotelyProvider,
+  'google-dork': googleDorkProvider,
 };
 
 export const DEFAULT_WEB_PROVIDERS: IProviderConfig[] = [
@@ -85,6 +102,19 @@ export {
   weworkremotely,
   weworkremotelyProvider,
   createWeworkremotelyProvider,
+  googleDork,
+  googleDorkProvider,
+  createGoogleDorkProvider,
+  buildDorkQueries,
+  buildBackendRequest,
+  canonicalizeDorkUrl,
+  decodeDuckDuckGoUrl,
+  extractJobMetadataFromDorkResult,
+  parseDuckDuckGoHtml,
+  parseSearxngPayload,
+  parseBraveSearchPayload,
+  parseGoogleCsePayload,
+  resolveGoogleDorkBackend,
   PlaywrightService,
   LinkedinApifyService,
 };
