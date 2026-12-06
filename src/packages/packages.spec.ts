@@ -1,14 +1,28 @@
-import { createLioApply, LioApplyCoreModule } from '@lioapply/core';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { Test } from '@nestjs/testing';
+import {
+  createLioApply,
+  LIOAPPLY_INSTANCE,
+  LIOAPPLY_PROVIDERS,
+  LioApplyCoreModule,
+  type LioApplyInstance,
+} from '@lioapply/core';
 import {
   resolveProviders,
   linkedinProvider,
   glassdoorProvider,
   remotarProvider,
+  PlaywrightService,
   parseGithubIssuesPayload,
   parseRemotiveJobsPayload,
   parseRssFeedXml,
   rssFeed,
 } from '@lioapply/providers';
+import { TaskService } from '../services/task-service/task-service.service';
+import { WhatsappService } from '../services/whatsapp-service/whatsapp-service.service';
+import { JobHistoryRepository } from '../repositories/job-history.repository';
 import { linkedin } from '@lioapply/providers/linkedin';
 import { glassdoor } from '@lioapply/providers/glassdoor';
 import { remotar } from '@lioapply/providers/remotar';
@@ -258,6 +272,118 @@ describe('LioApply Injectable Packages (@lioapply/*)', () => {
         buildFeedUrl: () => 'https://example.com/feed.xml',
       });
       expect(typeof customRss.fetchJobs).toBe('function');
+    });
+  });
+
+  describe('Provider precedence & strict resolveProviders regression', () => {
+    const originalEnv = { ...process.env };
+    let tmpDir: string;
+
+    beforeEach(() => {
+      delete process.env.SEARCH_PROVIDERS;
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lioapply-providers-'));
+    });
+
+    afterEach(() => {
+      process.env = { ...originalEnv };
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+      jest.restoreAllMocks();
+    });
+
+    const writeTempYaml = (content: string) => {
+      const filePath = path.join(tmpDir, 'jobs.config.yaml');
+      fs.writeFileSync(filePath, content, 'utf-8');
+      return filePath;
+    };
+
+    it('throws a clear error on unknown provider names instead of silently falling back to defaults', () => {
+      expect(() => resolveProviders(['indeeed'])).toThrow(/Provider desconhecido: "indeeed"/);
+      expect(() => resolveProviders(['linkedin', 'desconhecido'])).toThrow(/Providers disponíveis:/);
+    });
+
+    it('resolves YAML search.providers when LioApplyCoreModule.register() omits providers', async () => {
+      const yamlPath = writeTempYaml(`
+search:
+  providers:
+    - "indeed"
+    - "remotive"
+  queries:
+    - "Node.js"
+  locations:
+    - label: "Remoto"
+      workplaceTypes: ["remote"]
+`);
+
+      const moduleRef = await Test.createTestingModule({
+        imports: [LioApplyCoreModule.register({ profile: yamlPath })],
+      }).compile();
+
+      const providers = moduleRef.get(LIOAPPLY_PROVIDERS);
+      const lio = moduleRef.get<LioApplyInstance>(LIOAPPLY_INSTANCE);
+
+      expect(providers.map((p: { name: string }) => p.name)).toEqual(['indeed', 'remotive']);
+      expect(lio.getProviders().map((p) => p.name)).toEqual(['indeed', 'remotive']);
+
+      await moduleRef.close();
+    });
+
+    it('preserves search.googleDork customQueries in createLioApply when options.providers is omitted', () => {
+      const yamlPath = writeTempYaml(`
+search:
+  providers:
+    - "google-dork"
+  googleDork:
+    freshness: "week"
+    queries:
+      - '(site:jobs.ashbyhq.com OR site:jobs.lever.co) "AI Engineer" "Brazil"'
+  queries:
+    - "fallback query"
+  locations:
+    - label: "Remoto"
+      workplaceTypes: ["remote"]
+`);
+
+      const lio = createLioApply({ profile: yamlPath });
+      const providers = lio.getProviders();
+      expect(providers).toHaveLength(1);
+      expect(providers[0].name).toBe('google-dork');
+      expect(providers[0].customQueries).toEqual([
+        '(site:jobs.ashbyhq.com OR site:jobs.lever.co) "AI Engineer" "Brazil"',
+      ]);
+    });
+
+    it('TaskService scrapes the YAML-configured providers (indeed, remotive) instead of hardcoded defaults', async () => {
+      const yamlPath = writeTempYaml(`
+search:
+  providers:
+    - "indeed"
+    - "remotive"
+  queries:
+    - "TypeScript"
+  locations:
+    - label: "Remoto"
+      workplaceTypes: ["remote"]
+`);
+
+      const scrapeSpy = jest.spyOn(PlaywrightService.prototype, 'scrapeProviders').mockResolvedValue([]);
+
+      const moduleRef = await Test.createTestingModule({
+        imports: [LioApplyCoreModule.register({ profile: yamlPath })],
+        providers: [
+          TaskService,
+          { provide: WhatsappService, useValue: { sendMessage: jest.fn() } },
+          { provide: JobHistoryRepository, useValue: { getRecentJobs: jest.fn().mockResolvedValue([]), save: jest.fn() } },
+        ],
+      }).compile();
+
+      const taskService = moduleRef.get(TaskService);
+      await taskService.runScrapeJob();
+
+      expect(scrapeSpy).toHaveBeenCalledTimes(1);
+      const calledProviders = scrapeSpy.mock.calls[0][0];
+      expect(calledProviders.map((p) => p.name)).toEqual(['indeed', 'remotive']);
+
+      await moduleRef.close();
     });
   });
 });

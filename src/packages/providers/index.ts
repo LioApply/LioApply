@@ -65,15 +65,28 @@ export function resolveProviders(
 ): IProviderConfig[] {
   if (!inputs?.length) return [...DEFAULT_WEB_PROVIDERS];
 
-  const resolved = inputs.flatMap((item) => {
-    if (typeof item === 'string') {
-      const found = PROVIDER_REGISTRY[item.trim().toLowerCase() as BuiltinProviderName];
-      return found ? [found] : [];
-    }
-    return item && typeof item === 'object' && 'name' in item ? [item] : [];
-  });
+  const available = Object.keys(PROVIDER_REGISTRY).join(', ');
 
-  return resolved.length > 0 ? resolved : [...DEFAULT_WEB_PROVIDERS];
+  return inputs.map((item) => {
+    if (typeof item === 'string') {
+      const key = item.trim().toLowerCase() as BuiltinProviderName;
+      const found = PROVIDER_REGISTRY[key];
+      if (!found) {
+        throw new Error(
+          `Provider desconhecido: "${item}". Providers disponíveis: ${available}.`,
+        );
+      }
+      return found;
+    }
+
+    if (item && typeof item === 'object' && 'name' in item && typeof item.name === 'string') {
+      return item;
+    }
+
+    throw new Error(
+      `Configuração de provider inválida: ${JSON.stringify(item)}. Informe um nome válido (${available}) ou um objeto IProviderConfig.`,
+    );
+  });
 }
 
 export {

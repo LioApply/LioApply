@@ -6,7 +6,6 @@ import { WhatsappService } from './services/whatsapp-service/whatsapp-service.se
 import { TaskService } from './services/task-service/task-service.service';
 import { JobHistoryRepository } from './repositories/job-history.repository';
 import { LioApplyCoreModule } from '@lioapply/core';
-import { glassdoor, linkedin, remotar } from '@lioapply/providers';
 import { LioApplyCvModule, typstCvEngine } from '@lioapply/cv';
 import { CvOptimizationService } from './services/cv/cv-optimization.service';
 import { JobPageMetadataService } from './services/cv/job-page-metadata.service';
@@ -15,7 +14,6 @@ import { JobPageMetadataService } from './services/cv/job-page-metadata.service'
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     LioApplyCoreModule.register({
-      providers: [linkedin(), glassdoor(), remotar()],
       cv: typstCvEngine(process.env.CV_BASE_PATH ? { baseCv: process.env.CV_BASE_PATH } : undefined),
     }),
     LioApplyCvModule.register(),

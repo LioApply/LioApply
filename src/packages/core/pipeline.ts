@@ -65,7 +65,7 @@ export async function runScrapeAndDeduplicate(
   const providersToUse = params?.providers ? resolveProviders(params.providers) : deps.defaultProviders;
 
   deps.logger?.log(
-    `🚀 [LioApplyCore] Buscando vagas em ${providersToUse.length} providers para ${queries.length} queries...`,
+    `🚀 [LioApplyCore] Buscando vagas em ${providersToUse.length} providers (${providersToUse.map((p) => p.name).join(', ')}) para ${queries.length} queries...`,
   );
 
   const rawPosts = await deps.playwrightService.scrapeProviders(

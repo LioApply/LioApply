@@ -43,13 +43,18 @@ export function createLioApply(options?: LioApplyOptions) {
       }
     : undefined;
 
+  // Precedence: explicit options.providers > SEARCH_PROVIDERS env > search.providers YAML > default
+  const defaultProviders = options?.providers?.length
+    ? resolveProviders(options.providers)
+    : configService.getProviders();
+
   const deps: PipelineDeps = {
     configService,
     deduplicationService: new JobDeduplicationService(),
     classifierService: createClassifierService(configService, classifierOverride),
     digestFormatter: new JobDigestFormatter(),
     playwrightService: new PlaywrightService(),
-    defaultProviders: resolveProviders(options?.providers),
+    defaultProviders,
     profileOverride,
     scraperConcurrency: options?.scraperConcurrency,
   };

@@ -1,5 +1,6 @@
-import { DynamicModule, Global, Module } from '@nestjs/common';
+import { DynamicModule, Global, Logger, Module } from '@nestjs/common';
 import { JobConfigService } from '../../config/job-config.service';
+import { IProviderConfig } from '../../interfaces/isearch/isearch.interface';
 import { ClassifierService } from '../../services/classifier/classifier.service';
 import {
   CLASSIFIER_PROVIDERS,
@@ -19,8 +20,9 @@ import {
 @Global()
 @Module({})
 export class LioApplyCoreModule {
+  private static readonly logger = new Logger(LioApplyCoreModule.name);
+
   static register(options?: LioApplyOptions): DynamicModule {
-    const resolved = resolveProviders(options?.providers);
     return {
       module: LioApplyCoreModule,
       providers: [
@@ -30,7 +32,9 @@ export class LioApplyCoreModule {
           provide: CLASSIFIER_PROVIDERS,
           useFactory: (jobConfigService: JobConfigService) => {
             try {
-              if (!jobConfigService.getConfig()) jobConfigService.loadConfig();
+              if (!jobConfigService.getConfig()) {
+                jobConfigService.loadConfig(typeof options?.profile === 'string' ? options.profile : undefined);
+              }
               return createProviders(jobConfigService.getConfig()?.providers);
             } catch {
               return createProviders();
@@ -52,11 +56,31 @@ export class LioApplyCoreModule {
         LioApplyCoreService,
         {
           provide: LIOAPPLY_PROVIDERS,
-          useValue: resolved,
+          useFactory: (jobConfigService: JobConfigService): IProviderConfig[] => {
+            if (!options?.providers?.length && !jobConfigService.getConfig()) {
+              try {
+                jobConfigService.loadConfig(typeof options?.profile === 'string' ? options.profile : undefined);
+              } catch {
+                // Allows module bootstrap without jobs.config.yaml on disk
+              }
+            }
+
+            // Precedence: explicit code options > SEARCH_PROVIDERS env > search.providers YAML > default
+            const resolved = options?.providers?.length
+              ? resolveProviders(options.providers)
+              : jobConfigService.getProviders();
+
+            LioApplyCoreModule.logger.log(
+              `🔌 Providers ativos: ${resolved.map((p) => p.name).join(', ')}`,
+            );
+            return resolved;
+          },
+          inject: [JobConfigService],
         },
         {
           provide: LIOAPPLY_INSTANCE,
-          useFactory: () => createLioApply(options),
+          useFactory: (providers: IProviderConfig[]) => createLioApply({ ...options, providers }),
+          inject: [LIOAPPLY_PROVIDERS],
         },
       ],
       exports: [
