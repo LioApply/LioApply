@@ -15,6 +15,12 @@ search:
   #   - "indeed"
   #   - "google-dork"
 
+  # Configuração dedicada opcional para o provider google-dork (não afeta LinkedIn/Glassdoor/Remotar):
+  # googleDork:
+  #   freshness: "day" # day | week | month | any
+  #   queries:
+  #     - '(site:jobs.ashbyhq.com OR site:job-boards.greenhouse.io OR site:jobs.lever.co) ("Full Stack" OR "Frontend" OR "AI Engineer") ("TypeScript" OR "React" OR "Node.js") ("Brazil" OR "LATAM") -Senior -Staff -Lead'
+
   # Termos de busca enviados aos provedores
   queries:
     - "desenvolvedor full-stack Júnior"

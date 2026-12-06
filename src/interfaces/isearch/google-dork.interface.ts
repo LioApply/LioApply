@@ -31,6 +31,11 @@ export interface GoogleDorkOptions {
   timeoutMs?: number;
 }
 
+export interface GoogleDorkConfig extends GoogleDorkOptions {
+  /** Dedicated dork queries executed exclusively by the google-dork provider. */
+  queries?: string[];
+}
+
 export interface GoogleDorkSearchResult {
   title: string;
   url: string;

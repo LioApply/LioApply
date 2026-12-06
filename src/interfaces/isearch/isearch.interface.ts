@@ -25,6 +25,8 @@ export interface IProviderConfig {
   selectors: IProviderSelectors;
   /** Optional direct HTTP/RSS/JSON fetcher that bypasses Playwright when present. */
   fetchJobs?: (query: string, location?: ILocationOption) => Promise<import('../ScrapedPost/iscrapedpost.interface').ScrapedPost[]>;
+  /** Optional provider-specific queries (e.g. raw Google Dorks) executed once each instead of global search.queries × locations. */
+  customQueries?: string[];
 }
 
 export interface Isearch {

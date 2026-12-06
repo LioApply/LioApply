@@ -1,4 +1,4 @@
-import { resolveProviders } from '@lioapply/providers';
+import { PlaywrightService, resolveProviders } from '@lioapply/providers';
 import {
   buildBackendRequest,
   buildDorkQueries,
@@ -290,6 +290,47 @@ describe('@lioapply/providers/google-dork', () => {
           url: 'https://jobs.lever.co/acme/999',
         }),
       );
+    });
+
+    it('runs dedicated customQueries once each in PlaywrightService without multiplying by locations', async () => {
+      const fetchJobs = jest.fn().mockResolvedValue([
+        {
+          title: 'AI Engineer',
+          company: 'Ashby Co',
+          url: 'https://jobs.ashbyhq.com/ashbyco/1',
+          link: 'https://jobs.ashbyhq.com/ashbyco/1',
+          text: 'Vaga: AI Engineer | Empresa: Ashby Co',
+        },
+      ]);
+
+      const customDork = googleDork(
+        { backend: 'ddg' },
+        {
+          customQueries: [
+            '(site:jobs.ashbyhq.com OR site:jobs.lever.co) "AI Engineer" "Brazil"',
+            '(site:inhire.com.br OR site:jobs.quickin.io) "Full Stack" "Remoto"',
+          ],
+          fetchJobs,
+        },
+      );
+
+      const service = new PlaywrightService();
+      const posts = await service.scrapeProviders(
+        [customDork],
+        ['global query ignored by customQueries'],
+        [
+          { label: 'Remoto', workplaceTypes: ['remote'] },
+          { label: 'Curitiba', workplaceTypes: ['onsite'] },
+        ],
+      );
+
+      expect(fetchJobs).toHaveBeenCalledTimes(2);
+      expect(fetchJobs).toHaveBeenNthCalledWith(
+        1,
+        '(site:jobs.ashbyhq.com OR site:jobs.lever.co) "AI Engineer" "Brazil"',
+        expect.objectContaining({ label: 'google-dork' }),
+      );
+      expect(posts).toHaveLength(2);
     });
   });
 });

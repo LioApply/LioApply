@@ -2,7 +2,8 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import * as path from 'path';
 import { ILocationOption, IProviderConfig } from '../interfaces/isearch/isearch.interface';
 import { AppJobConfig } from '../interfaces/job-config/job-config.interface';
-import { resolveProviders } from '../packages/providers';
+import { googleDork, resolveProviders } from '../packages/providers';
+import { GoogleDorkConfig } from '../interfaces/isearch/google-dork.interface';
 import { ClassifierProviderConfig } from '../interfaces/classifier/classifier.interface';
 import { UserProfileCriteria } from '../interfaces/classifier/system-one.interface';
 import { arr, csv } from '../utils/collections';
@@ -45,8 +46,18 @@ export class JobConfigService implements OnModuleInit {
 
   getProviders(): IProviderConfig[] {
     const env = process.env.SEARCH_PROVIDERS ? csv(process.env.SEARCH_PROVIDERS) : undefined;
-    return resolveProviders(env || this.config?.search?.providers);
+    const resolved = resolveProviders(env || this.config?.search?.providers);
+    const dorkConfig = this.config?.search?.googleDork;
+    if (!dorkConfig) return resolved;
+
+    return resolved.map((provider) =>
+      provider.name === 'google-dork'
+        ? googleDork(dorkConfig, dorkConfig.queries?.length ? { customQueries: dorkConfig.queries } : undefined)
+        : provider,
+    );
   }
+
+  getGoogleDorkConfig = (): GoogleDorkConfig | undefined => this.config?.search?.googleDork;
 
   getUserProfile(): UserProfileCriteria {
     const p = this.config?.profile;
@@ -88,6 +99,20 @@ export class JobConfigService implements OnModuleInit {
     const asObj = <T>(val: unknown): T =>
       (val && typeof val === 'object' && !Array.isArray(val) ? val : {}) as T;
     const search = asObj<Record<string, unknown>>(raw?.search);
+    const rawDork = asObj<Record<string, unknown>>(search.googleDork);
+    const hasDorkConfig = Object.keys(rawDork).length > 0;
+    const normalizedDork: GoogleDorkConfig | undefined = hasDorkConfig
+      ? {
+          ...(rawDork as GoogleDorkConfig),
+          queries: Array.isArray(rawDork.queries)
+            ? rawDork.queries.map((q) => String(q).trim()).filter(Boolean)
+            : undefined,
+          atsSites: Array.isArray(rawDork.atsSites)
+            ? rawDork.atsSites.map((s) => String(s).trim()).filter(Boolean)
+            : undefined,
+        }
+      : undefined;
+
     return {
       search: {
         queries: arr<string>(search.queries).map((q) => String(q).trim()).filter(Boolean),
@@ -95,6 +120,7 @@ export class JobConfigService implements OnModuleInit {
         providers: Array.isArray(search.providers)
           ? search.providers.map((x: string) => String(x).trim()).filter(Boolean)
           : undefined,
+        googleDork: normalizedDork,
       },
       profile: asObj<AppJobConfig['profile']>(raw?.profile),
       classifier: asObj<AppJobConfig['classifier']>(raw?.classifier),

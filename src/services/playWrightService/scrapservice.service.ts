@@ -111,6 +111,16 @@ export class PlaywrightService {
   private buildTasks(providers: IProviderConfig[], queries: string[], locations: ILocationOption[]): ScrapeTask[] {
     const tasks: ScrapeTask[] = [];
     for (const provider of providers) {
+      if (provider.customQueries?.length) {
+        const defaultLoc: ILocationOption = {
+          label: provider.name,
+          workplaceTypes: ['remote', 'onsite', 'hybrid'],
+        };
+        for (const query of provider.customQueries) {
+          tasks.push({ provider, query, locOption: defaultLoc });
+        }
+        continue;
+      }
       for (const query of queries) {
         for (const locOption of locations) {
           if (this.isLocationSupported(provider, locOption)) tasks.push({ provider, query, locOption });
