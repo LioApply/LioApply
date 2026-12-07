@@ -3,6 +3,7 @@ import { LIOAPPLY_INSTANCE, type LioApplyInstance } from '@lioapply/core';
 import { JobHistoryRepository } from '../../repositories/job-history.repository';
 import { WhatsappService } from '../whatsapp-service/whatsapp-service.service';
 import { JobDigestFormatter } from './job-digest.formatter';
+import { EmailSyncService } from '../applications/email-sync.service';
 import { ApprovedJobDto } from '../../interfaces/job-digest/job-digest.interface';
 import { PipelineExecutionMetrics } from '../../interfaces/health/health.interface';
 
@@ -16,6 +17,7 @@ export class TaskService {
     private readonly historyRepository: JobHistoryRepository,
     private readonly digestFormatter: JobDigestFormatter,
     @Optional() @Inject(LIOAPPLY_INSTANCE) private readonly lio?: LioApplyInstance,
+    @Optional() private readonly emailSyncService?: EmailSyncService,
   ) {}
 
   getLastRunMetrics(): PipelineExecutionMetrics | null {
@@ -38,6 +40,14 @@ export class TaskService {
     const runErrors: string[] = [];
 
     try {
+      if (this.emailSyncService) {
+        await this.emailSyncService.syncInbox().catch((err) => {
+          this.logger.warn(
+            `⚠️ Sync de e-mail ignorado devido a erro: ${err instanceof Error ? err.message : err}`,
+          );
+        });
+      }
+
       const existingJobs = await this.historyRepository.getRecentJobs(1000);
       const result = await this.lio.searchAndClassify({ existingJobs });
       const { approvedJobs, classifierExhaustedMessage } = result;

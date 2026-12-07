@@ -115,6 +115,7 @@ describe('LioApply Injectable Packages (@lioapply/*)', () => {
     it('handles JSON-RPC initialize, tools/list, and tools/call (lioapply_get_classification_rubric)', async () => {
       const mcp = createLioApplyMcpServer({
         providers: ['linkedin'],
+        applicationsFile: path.join(os.tmpdir(), `lioapply-mcp-test-${Date.now()}.json`),
       });
 
       const initRes = await mcp.handleJsonRpcRequest({
@@ -139,6 +140,9 @@ describe('LioApply Injectable Packages (@lioapply/*)', () => {
         'lioapply_get_classification_rubric',
         'lioapply_classify_jobs',
         'lioapply_optimize_cv',
+        'lioapply_list_applications',
+        'lioapply_track_application',
+        'lioapply_update_application_status',
       ]);
 
       const callRes = await mcp.handleJsonRpcRequest({
@@ -165,6 +169,45 @@ describe('LioApply Injectable Packages (@lioapply/*)', () => {
       expect(parsedRubric.state.job_candidates[0].title).toBe(
         'Backend Developer Pleno',
       );
+
+      const trackRes = await mcp.handleJsonRpcRequest({
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: {
+          name: 'lioapply_track_application',
+          arguments: {
+            title: 'AI Engineer Pleno',
+            company: 'Acme AI',
+            url: 'https://jobs.ashbyhq.com/acme/1',
+            status: 'applied',
+          },
+        },
+      });
+      const trackedApp = JSON.parse((trackRes?.result as any).content[0].text);
+      expect(trackedApp.id).toBe(1);
+      expect(trackedApp.status).toBe('applied');
+
+      const updateRes = await mcp.handleJsonRpcRequest({
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: {
+          name: 'lioapply_update_application_status',
+          arguments: { id: 1, status: 'interview', summary: 'Entrevista agendada com tech lead' },
+        },
+      });
+      expect(JSON.parse((updateRes?.result as any).content[0].text).status).toBe('interview');
+
+      const listRes = await mcp.handleJsonRpcRequest({
+        jsonrpc: '2.0',
+        id: 6,
+        method: 'tools/call',
+        params: { name: 'lioapply_list_applications', arguments: { includeEvents: true } },
+      });
+      const listed = JSON.parse((listRes?.result as any).content[0].text);
+      expect(listed.summary.total).toBe(1);
+      expect(listed.applications[0].events).toHaveLength(2);
     });
 
     it('builds dynamic Glassdoor search URLs and rejects invalid JSON-RPC payloads', async () => {

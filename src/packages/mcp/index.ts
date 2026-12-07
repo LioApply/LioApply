@@ -2,6 +2,13 @@ import * as path from 'path';
 import * as readline from 'readline';
 import { LioApplyOptions, NormalizedCandidateJob, createLioApply } from '../core';
 import { typstCvEngine } from '../cv';
+import {
+  APPLICATION_STATUSES,
+  ApplicationStatus,
+  isValidApplicationStatus,
+} from '../../interfaces/applications/application.interface';
+import { ApplicationRepository } from '../../repositories/application.repository';
+import { ApplicationTrackingService } from '../../services/applications/application-tracking.service';
 import { DEFAULT_JOB_TITLE } from '../../utils/defaults';
 
 export interface McpToolDefinition {
@@ -86,6 +93,60 @@ export const LIOAPPLY_MCP_TOOLS: McpToolDefinition[] = [
       required: ['title', 'description'],
     },
   },
+  {
+    name: 'lioapply_list_applications',
+    description:
+      'Lists tracked job applications and funnel summary counts (saved, applied, screening, technical_test, interview, offer, rejected, skipped).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        status: {
+          type: 'string',
+          enum: [...APPLICATION_STATUSES],
+          description: 'Optional status filter.',
+        },
+        includeEvents: {
+          type: 'boolean',
+          description: 'Include timeline event history for each application.',
+        },
+      },
+    },
+  },
+  {
+    name: 'lioapply_track_application',
+    description:
+      'Adds or upserts a job application to track in LioApply (manual job or promoted from sentJobId).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sentJobId: { type: 'number', description: 'Optional ID from sent_jobs history.' },
+        title: { type: 'string', description: 'Job title.' },
+        company: { type: 'string', description: 'Company name.' },
+        url: { type: 'string', description: 'Job posting URL.' },
+        location: { type: 'string', description: 'Location or remote modality.' },
+        status: {
+          type: 'string',
+          enum: [...APPLICATION_STATUSES],
+          description: 'Initial application status (defaults to applied).',
+        },
+        notes: { type: 'string', description: 'Optional personal notes.' },
+      },
+    },
+  },
+  {
+    name: 'lioapply_update_application_status',
+    description: 'Updates the status, notes, or timeline summary of an existing tracked job application.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'number', description: 'Tracked application ID.' },
+        status: { type: 'string', enum: [...APPLICATION_STATUSES], description: 'New funnel status.' },
+        notes: { type: 'string', description: 'Updated notes.' },
+        summary: { type: 'string', description: 'Timeline note describing this update.' },
+      },
+      required: ['id'],
+    },
+  },
 ];
 
 const textResult = (data: unknown) => ({
@@ -93,11 +154,14 @@ const textResult = (data: unknown) => ({
 });
 
 /** `@lioapply/mcp`: Official MCP Server over `@lioapply/core`, `@lioapply/providers`, and `@lioapply/cv`. */
-export function createLioApplyMcpServer(options?: LioApplyOptions) {
+export function createLioApplyMcpServer(options?: LioApplyOptions & { applicationsFile?: string }) {
   const lio = createLioApply({
     ...options,
     cv: options?.cv || typstCvEngine({ outputDir: path.resolve(process.cwd(), 'result') }),
   });
+  const trackingService = new ApplicationTrackingService(
+    new ApplicationRepository(options?.applicationsFile),
+  );
 
   return {
     lio,
@@ -137,6 +201,55 @@ export function createLioApplyMcpServer(options?: LioApplyOptions) {
             pdfSizeBytes: res.pdfBuffer.length,
             evaluation: res.evaluation,
           });
+        }
+
+        case 'lioapply_list_applications': {
+          const status =
+            args.status !== undefined && isValidApplicationStatus(args.status)
+              ? (args.status as ApplicationStatus)
+              : undefined;
+          return textResult(
+            await trackingService.listApplications({
+              status,
+              includeEvents: Boolean(args.includeEvents),
+            }),
+          );
+        }
+
+        case 'lioapply_track_application': {
+          const status =
+            args.status !== undefined && isValidApplicationStatus(args.status)
+              ? (args.status as ApplicationStatus)
+              : undefined;
+          const created = await trackingService.trackApplication({
+            sentJobId: args.sentJobId ? Number(args.sentJobId) : undefined,
+            title: args.title ? String(args.title) : undefined,
+            company: args.company ? String(args.company) : undefined,
+            url: args.url ? String(args.url) : undefined,
+            location: args.location ? String(args.location) : undefined,
+            status,
+            notes: args.notes !== undefined ? String(args.notes) : undefined,
+            source: 'mcp',
+          });
+          return textResult(created);
+        }
+
+        case 'lioapply_update_application_status': {
+          const id = Number(args.id);
+          if (!Number.isInteger(id) || id <= 0) {
+            throw new Error('O parâmetro "id" deve ser um inteiro positivo.');
+          }
+          const status =
+            args.status !== undefined && isValidApplicationStatus(args.status)
+              ? (args.status as ApplicationStatus)
+              : undefined;
+          const updated = await trackingService.updateApplication(id, {
+            status,
+            notes: args.notes !== undefined ? String(args.notes) : undefined,
+            summary: args.summary !== undefined ? String(args.summary) : undefined,
+            source: 'mcp',
+          });
+          return textResult(updated);
         }
 
         default:

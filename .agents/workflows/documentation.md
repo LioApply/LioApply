@@ -155,6 +155,9 @@ Common commands and pipeline validation tasks:
 When running in listener mode (`node dist/main.js --listen`), NestJS exposes the following HTTP endpoints:
 - `GET /` — Health/greeting check (`AppService.getHello()`).
 - `GET /health` — Readiness/health check (`200 OK` com latência do PostgreSQL e `lastRunMetrics`; `503 Service Unavailable` quando o PostgreSQL está indisponível).
+- `GET /board` — Interface web single-page leve (Kanban + Tabela) para acompanhamento de vagas aplicadas (#16).
+- `GET /applications`, `GET /applications/:id`, `POST /applications`, `PATCH /applications/:id`, `DELETE /applications/:id` — CRUD de acompanhamento de vagas aplicadas (protegido por `ApiKeyAuthGuard`).
+- `POST /applications/sync-email` — Dispara sincronização sob demanda da caixa de entrada IMAP (`EMAIL_ADDRESS` + `EMAIL_APP_PASSWORD`) para atualizar status de candidaturas.
 - `POST /instance/create` — Creates a WhatsApp instance on Evolution API (`CreateInstanceDto`).
 - `GET /instance/connect/:instanceName` — Retrieves connection/QR status for an Evolution API instance.
 - `POST /message/sendText/:instanceName` — Sends a WhatsApp text message (`SendMessageDTO`).
@@ -164,4 +167,4 @@ When running in listener mode (`node dist/main.js --listen`), NestJS exposes the
 - `@lioapply/core`: `createLioApply(options)` (`scrapeJobs`, `classifyJobs`, `searchAndClassify`, `buildSystemOneClassificationState`, `optimizeCv`) and `LioApplyCoreModule.register(options)` exporting `ClassifierService` and the 5 provider services.
 - `@lioapply/providers`: `linkedin()`, `glassdoor()`, `remotar()`, `indeed()`, `remotive()`, `githubVagas()`, `weworkremotely()`, `rssFeed()`, `googleDork()` (backend nativo zero-key `ddg` + opcionais `brave`, `google-cse`, `searxng`).
 - `@lioapply/cv`: `typstCvEngine(options)` and `LioApplyCvModule.register()`.
-- `@lioapply/mcp`: `pnpm run mcp` starts the JSON-RPC 2.0 MCP server over stdio.
+- `@lioapply/mcp`: `pnpm run mcp` starts the JSON-RPC 2.0 MCP server over stdio (`lioapply_search_jobs`, `lioapply_get_classification_rubric`, `lioapply_classify_jobs`, `lioapply_optimize_cv`, `lioapply_list_applications`, `lioapply_track_application`, `lioapply_update_application_status`).
