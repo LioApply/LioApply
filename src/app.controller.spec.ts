@@ -1,8 +1,15 @@
-import { BadRequestException, ExecutionContext, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ExecutionContext,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { JobHistoryRepository } from './repositories/job-history.repository';
 import { CvOptimizationService } from './services/cv/cv-optimization.service';
+import { TaskService } from './services/task-service/task-service.service';
 import { WhatsappService } from './services/whatsapp-service/whatsapp-service.service';
 import { CreateInstanceDto } from './interfaces/ICreateInstanceDTO/icreateinstancedto.interface';
 import { SendMessageDTO } from './interfaces/SendMessageDTO';
@@ -48,6 +55,45 @@ describe('AppController', () => {
     it('should return "Hello World!"', () => {
       expect(appController.getHello()).toBe('Hello World!');
       expect(appService.getHello).toHaveBeenCalled();
+    });
+  });
+
+  describe('health (#31)', () => {
+    it('returns 200 payload with postgres up and lastRunMetrics when DB is reachable', async () => {
+      const mockRepo = { ping: jest.fn().mockResolvedValue({ ok: true, latencyMs: 4 }) };
+      const mockTask = { getLastRunMetrics: jest.fn().mockReturnValue(null) };
+      const realAppService = new AppService(
+        mockRepo as unknown as JobHistoryRepository,
+        mockTask as unknown as TaskService,
+      );
+      const controller = new AppController(realAppService, whatsappService, cvOptimizationService);
+
+      const health = await controller.getHealth();
+      expect(health.status).toBe('ok');
+      expect(health.dependencies.postgres).toEqual({ status: 'up', latencyMs: 4 });
+      expect(health.lastRunMetrics).toBeNull();
+      expect(typeof health.uptimeSeconds).toBe('number');
+    });
+
+    it('throws ServiceUnavailableException (HTTP 503) when PostgreSQL is down', async () => {
+      const mockRepo = {
+        ping: jest.fn().mockResolvedValue({ ok: false, latencyMs: 12, error: 'connect ECONNREFUSED' }),
+      };
+      const realAppService = new AppService(mockRepo as unknown as JobHistoryRepository);
+      const controller = new AppController(realAppService, whatsappService, cvOptimizationService);
+
+      await expect(controller.getHealth()).rejects.toThrow(ServiceUnavailableException);
+      try {
+        await controller.getHealth();
+      } catch (err) {
+        const res = (err as ServiceUnavailableException).getResponse() as Record<string, unknown>;
+        expect(res.status).toBe('degraded');
+        expect((res.dependencies as any).postgres).toEqual({
+          status: 'down',
+          latencyMs: 12,
+          error: 'connect ECONNREFUSED',
+        });
+      }
     });
   });
 

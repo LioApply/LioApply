@@ -5,6 +5,7 @@ import {
 import { BuiltinProviderName } from '../providers';
 import { ClassifierProviderConfig } from '../../interfaces/classifier/classifier.interface';
 import { ApprovedJobDto } from '../../interfaces/job-digest/job-digest.interface';
+import { PipelineExecutionMetrics } from '../../interfaces/health/health.interface';
 import { UserProfileCriteria } from '../../interfaces/classifier/system-one.interface';
 import { NormalizedCandidateJob } from '../../interfaces/JobCandidateInput/IjobcandidateInput';
 
@@ -70,6 +71,7 @@ export interface SearchAndClassifyOutput {
   approvedJobs: ApprovedCandidateJobDto[];
   digestText: string;
   classifierExhaustedMessage?: string;
+  metrics?: PipelineExecutionMetrics;
 }
 
 export interface ScrapeJobsParams {

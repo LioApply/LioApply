@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { JobConfigService } from '../../config/job-config.service';
 import { IProviderConfig } from '../../interfaces/isearch/isearch.interface';
+import { PipelineExecutionMetrics, ScrapeExecutionStats } from '../../interfaces/health/health.interface';
 import { ClassifierService } from '../../services/classifier/classifier.service';
 import { JobDigestFormatter } from '../../services/task-service/job-digest.formatter';
 import { JobDeduplicationService, normalizeScrapedPost } from '../../utils/deduplication';
@@ -53,7 +54,12 @@ export function resolveUserProfile(
 export async function runScrapeAndDeduplicate(
   deps: PipelineDeps,
   params?: ScrapeJobsParams,
-): Promise<{ rawCount: number; uniqueCandidates: NormalizedCandidateJob[] }> {
+): Promise<{
+  rawCount: number;
+  uniqueCandidates: NormalizedCandidateJob[];
+  scrapeStats: ScrapeExecutionStats;
+  duplicatesRemoved: number;
+}> {
   const queries = params?.queries ?? deps.configService.getQueries();
   const locations = params?.locations ?? deps.configService.getLocations();
   if (!queries.length) {
@@ -68,18 +74,34 @@ export async function runScrapeAndDeduplicate(
     `🚀 [LioApplyCore] Buscando vagas em ${providersToUse.length} providers (${providersToUse.map((p) => p.name).join(', ')}) para ${queries.length} queries...`,
   );
 
+  const scrapeStart = Date.now();
   const rawPosts = await deps.playwrightService.scrapeProviders(
     providersToUse,
     queries,
     locations,
     deps.scraperConcurrency,
   );
+  const recordedStats = deps.playwrightService.getLastScrapeStats?.();
+  const scrapeStats: ScrapeExecutionStats = recordedStats
+    ? {
+        durationMs: recordedStats.durationMs,
+        byProvider: { ...recordedStats.byProvider },
+        failures: [...recordedStats.failures],
+      }
+    : {
+        durationMs: Date.now() - scrapeStart,
+        byProvider: Object.fromEntries(providersToUse.map((p) => [p.name, 0])),
+        failures: [],
+      };
+
   const seenKeys = deps.deduplicationService.createKeySet(params?.existingJobs || []);
   const uniqueCandidates: NormalizedCandidateJob[] = [];
+  let validPostsCount = 0;
 
   for (const post of rawPosts) {
     const normalized = normalizeScrapedPost(post);
     if (!normalized) continue;
+    validPostsCount++;
     if (deps.deduplicationService.isDuplicate(normalized, seenKeys)) {
       continue;
     }
@@ -89,10 +111,12 @@ export async function runScrapeAndDeduplicate(
     uniqueCandidates.push(normalized);
   }
 
+  const duplicatesRemoved = Math.max(0, validPostsCount - uniqueCandidates.length);
+
   deps.logger?.log(
-    `🔎 [LioApplyCore] ${rawPosts.length} vagas coletadas → ${uniqueCandidates.length} inéditas após deduplicação.`,
+    `🔎 [LioApplyCore] ${rawPosts.length} vagas coletadas → ${uniqueCandidates.length} inéditas após deduplicação (${duplicatesRemoved} duplicadas removidas).`,
   );
-  return { rawCount: rawPosts.length, uniqueCandidates };
+  return { rawCount: rawPosts.length, uniqueCandidates, scrapeStats, duplicatesRemoved };
 }
 
 export async function runClassifyCandidates(
@@ -129,15 +153,52 @@ export async function runSearchAndClassify(
   deps: PipelineDeps,
   params?: ScrapeJobsParams,
 ): Promise<SearchAndClassifyOutput> {
-  const { rawCount, uniqueCandidates } = await runScrapeAndDeduplicate(deps, params);
+  const startedAtDate = new Date();
+  const startedAtMs = startedAtDate.getTime();
+  const { rawCount, uniqueCandidates, scrapeStats, duplicatesRemoved } = await runScrapeAndDeduplicate(deps, params);
+
+  const classifyStartMs = Date.now();
   const approvedJobs = await runClassifyCandidates(deps, uniqueCandidates);
+  const classifyDurationMs = Date.now() - classifyStartMs;
+
   const exhaustedErr = deps.classifierService.getLastExhaustedError?.();
+  const finishedAtDate = new Date();
+  const errors: string[] = [
+    ...scrapeStats.failures.map((f) => `[scrape:${f.provider}] ${f.error}`),
+    ...(exhaustedErr ? [exhaustedErr.message] : []),
+  ];
+
+  const metrics: PipelineExecutionMetrics = {
+    startedAt: startedAtDate.toISOString(),
+    finishedAt: finishedAtDate.toISOString(),
+    totalDurationMs: finishedAtDate.getTime() - startedAtMs,
+    scraping: {
+      durationMs: scrapeStats.durationMs,
+      rawCount,
+      byProvider: scrapeStats.byProvider,
+      failures: scrapeStats.failures,
+    },
+    deduplication: {
+      duplicatesRemoved,
+      uniqueCandidates: uniqueCandidates.length,
+    },
+    classification: {
+      provider: deps.classifierService.getActiveProviderName?.() || 'unknown',
+      durationMs: classifyDurationMs,
+      evaluatedCount: uniqueCandidates.length,
+      approvedCount: approvedJobs.length,
+      exhausted: Boolean(exhaustedErr),
+    },
+    errors,
+  };
+
   return {
     rawCount,
     uniqueCandidates,
     approvedJobs,
     digestText: approvedJobs.length > 0 ? deps.digestFormatter.format(approvedJobs) : '',
     ...(exhaustedErr ? { classifierExhaustedMessage: exhaustedErr.message } : {}),
+    metrics,
   };
 }
 

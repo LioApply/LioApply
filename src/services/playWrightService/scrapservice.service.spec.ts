@@ -153,4 +153,33 @@ describe('PlaywrightService', () => {
     expect(jobs).toHaveLength(1);
     expect(jobs[0].title).toBe('Full-Stack Pleno');
   });
+
+  it('tracks per-provider counts and failures in getLastScrapeStats (#31)', async () => {
+    const okProvider = {
+      ...remotarProvider,
+      name: 'ok-http',
+      fetchJobs: jest.fn().mockResolvedValue([
+        { title: 'Job 1', company: 'Co', url: 'https://co/1', text: 'Job 1' },
+        { title: 'Job 2', company: 'Co', url: 'https://co/2', text: 'Job 2' },
+      ]),
+    };
+    const failProvider = {
+      ...remotarProvider,
+      name: 'fail-http',
+      fetchJobs: jest.fn().mockRejectedValue(new Error('Upstream timeout')),
+    };
+
+    const posts = await service.scrapeProviders(
+      [okProvider, failProvider],
+      ['Node.js'],
+      [{ label: 'Remoto', workplaceTypes: ['remote'] }],
+    );
+
+    expect(posts).toHaveLength(2);
+    const stats = service.getLastScrapeStats();
+    expect(stats?.byProvider).toEqual({ 'ok-http': 2, 'fail-http': 0 });
+    expect(stats?.failures).toEqual([
+      { provider: 'fail-http', query: 'Node.js', error: 'Upstream timeout' },
+    ]);
+  });
 });

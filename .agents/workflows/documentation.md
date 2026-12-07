@@ -24,6 +24,7 @@ src/
   ├── database/
   │     └── schema.ts            # Drizzle ORM table definitions, constraints and indexes
   ├── interfaces/              # ALL shared types/DTOs live here (never declare interfaces inside services/utils)
+  │     ├── health/              # HealthCheckResponseDto, PipelineExecutionMetrics, ScrapeExecutionStats
   │     ├── isearch/             # Provider/search shapes (IProviderConfig, ILocationOption, ScrapeTask)
   │     ├── classifier/          # Classifier provider contracts + System-One types (UserProfileCriteria, NoulQuestion, ...)
   │     ├── cv/                  # CV data, CvOptimizationResult, CvSendOptions, JobPostingInfo, webhook command types
@@ -153,6 +154,7 @@ Common commands and pipeline validation tasks:
 ### HTTP API (`pnpm run listen` / `AppController`)
 When running in listener mode (`node dist/main.js --listen`), NestJS exposes the following HTTP endpoints:
 - `GET /` — Health/greeting check (`AppService.getHello()`).
+- `GET /health` — Readiness/health check (`200 OK` com latência do PostgreSQL e `lastRunMetrics`; `503 Service Unavailable` quando o PostgreSQL está indisponível).
 - `POST /instance/create` — Creates a WhatsApp instance on Evolution API (`CreateInstanceDto`).
 - `GET /instance/connect/:instanceName` — Retrieves connection/QR status for an Evolution API instance.
 - `POST /message/sendText/:instanceName` — Sends a WhatsApp text message (`SendMessageDTO`).

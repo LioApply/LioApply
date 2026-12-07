@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import * as cheerio from 'cheerio';
 import { Browser, BrowserContext, Page } from 'playwright';
 import { ILocationOption, IProviderConfig, Isearch, type ScrapeTask } from '../../interfaces/isearch/isearch.interface';
+import { ScrapeExecutionStats } from '../../interfaces/health/health.interface';
 import { ScrapedPost } from '../../interfaces/ScrapedPost/iscrapedpost.interface';
 import { applyLightweightStealth, launchChromium, DEFAULT_USER_AGENT } from '../../utils/browser';
 
@@ -9,6 +10,11 @@ import { applyLightweightStealth, launchChromium, DEFAULT_USER_AGENT } from '../
 export class PlaywrightService {
   private readonly logger = new Logger(PlaywrightService.name);
   private readonly defaultConcurrency = this.parseConcurrency(process.env.SCRAPER_CONCURRENCY);
+  private lastScrapeStats?: ScrapeExecutionStats;
+
+  getLastScrapeStats(): ScrapeExecutionStats | undefined {
+    return this.lastScrapeStats;
+  }
 
   private parseConcurrency(raw?: string): number {
     if (!raw) return 3;
@@ -51,35 +57,55 @@ export class PlaywrightService {
     locations: ILocationOption[],
     concurrency = this.defaultConcurrency,
   ): Promise<ScrapedPost[]> {
+    const startedAt = Date.now();
+    const stats: ScrapeExecutionStats = {
+      durationMs: 0,
+      byProvider: Object.fromEntries(providers.map((p) => [p.name, 0])),
+      failures: [],
+    };
     const tasks = this.buildTasks(providers, queries, locations);
-    if (tasks.length === 0) return [];
+    if (tasks.length === 0) {
+      this.lastScrapeStats = stats;
+      return [];
+    }
 
     const httpTasks = tasks.filter((t) => typeof t.provider.fetchJobs === 'function');
     const browserTasks = tasks.filter((t) => typeof t.provider.fetchJobs !== 'function');
 
     const httpResultsPromise =
-      httpTasks.length > 0 ? this.runHttpWorkerPool(httpTasks, concurrency) : Promise.resolve<ScrapedPost[]>([]);
+      httpTasks.length > 0
+        ? this.runHttpWorkerPool(httpTasks, concurrency, stats)
+        : Promise.resolve<ScrapedPost[]>([]);
 
     if (browserTasks.length === 0) {
-      return httpResultsPromise;
+      const httpOnlyJobs = await httpResultsPromise;
+      stats.durationMs = Date.now() - startedAt;
+      this.lastScrapeStats = stats;
+      return httpOnlyJobs;
     }
 
     const { browser, context } = await this.startBrowser();
     try {
       const [httpJobs, browserJobs] = await Promise.all([
         httpResultsPromise,
-        this.runWorkerPool(context, browserTasks, concurrency),
+        this.runWorkerPool(context, browserTasks, concurrency, stats),
       ]);
       return [...httpJobs, ...browserJobs];
     } catch (error) {
       this.logger.error('Erro crítico no processo de scrape:', error);
       throw error;
     } finally {
+      stats.durationMs = Date.now() - startedAt;
+      this.lastScrapeStats = stats;
       await browser.close();
     }
   }
 
-  private async runHttpWorkerPool(tasks: ScrapeTask[], concurrency: number): Promise<ScrapedPost[]> {
+  private async runHttpWorkerPool(
+    tasks: ScrapeTask[],
+    concurrency: number,
+    stats?: ScrapeExecutionStats,
+  ): Promise<ScrapedPost[]> {
     const allJobs: ScrapedPost[] = [];
     let taskIndex = 0;
     const safeConcurrency = Number.isFinite(concurrency) && concurrency >= 1 ? Math.floor(concurrency) : 1;
@@ -94,8 +120,18 @@ export class PlaywrightService {
             const url = task.provider.buildSearchUrl(task.query, task.locOption);
             this.logger.log(`[${task.provider.name}] (${task.locOption.label || 'HTTP'}) Consultando feed/API: ${url}`);
             const posts = await task.provider.fetchJobs(task.query, task.locOption);
+            if (stats) {
+              stats.byProvider[task.provider.name] = (stats.byProvider[task.provider.name] ?? 0) + posts.length;
+            }
             allJobs.push(...posts);
           } catch (err) {
+            if (stats) {
+              stats.failures.push({
+                provider: task.provider.name,
+                query: task.query,
+                error: err instanceof Error ? err.message : String(err),
+              });
+            }
             this.logger.error(`Erro na coleta HTTP [${task.provider.name} | ${task.query}]:`, err);
           }
         }
@@ -130,7 +166,12 @@ export class PlaywrightService {
     return tasks;
   }
 
-  private async runWorkerPool(context: BrowserContext, tasks: ScrapeTask[], concurrency: number): Promise<ScrapedPost[]> {
+  private async runWorkerPool(
+    context: BrowserContext,
+    tasks: ScrapeTask[],
+    concurrency: number,
+    stats?: ScrapeExecutionStats,
+  ): Promise<ScrapedPost[]> {
     const allJobs: ScrapedPost[] = [];
     let taskIndex = 0;
     const safeConcurrency = Number.isFinite(concurrency) && concurrency >= 1 ? Math.floor(concurrency) : 1;
@@ -140,7 +181,13 @@ export class PlaywrightService {
       Array.from({ length: workerCount }, async () => {
         while (taskIndex < tasks.length) {
           const task = tasks[taskIndex++];
-          if (task) allJobs.push(...(await this.scrapeSingleTask(context, task)));
+          if (task) {
+            const posts = await this.scrapeSingleTask(context, task, stats);
+            if (stats) {
+              stats.byProvider[task.provider.name] = (stats.byProvider[task.provider.name] ?? 0) + posts.length;
+            }
+            allJobs.push(...posts);
+          }
         }
       }),
     );
@@ -150,6 +197,7 @@ export class PlaywrightService {
   private async scrapeSingleTask(
     context: BrowserContext,
     { provider, query, locOption }: ScrapeTask,
+    stats?: ScrapeExecutionStats,
   ): Promise<ScrapedPost[]> {
     const page = await context.newPage();
     try {
@@ -157,9 +205,10 @@ export class PlaywrightService {
       this.logger.log(`[${provider.name}] (${locOption.label || 'Busca'}) Navegando para: ${searchUrl}`);
 
       const response = await page.goto(searchUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
-      if (response && response.status() >= 400) {
+      const httpStatus = response ? response.status() : 200;
+      if (httpStatus >= 400) {
         this.logger.warn(
-          `[${provider.name}] HTTP ${response.status()} ao acessar ${searchUrl} (possível bloqueio/rate-limit/Cloudflare).`,
+          `[${provider.name}] HTTP ${httpStatus} ao acessar ${searchUrl} (possível bloqueio/rate-limit/Cloudflare).`,
         );
       }
       await this.safeScroll(page, 300);
@@ -174,8 +223,23 @@ export class PlaywrightService {
       }
 
       await page.waitForLoadState('domcontentloaded', { timeout: 10000 }).catch(() => undefined);
-      return this.parseHtml(await this.safeContent(page), provider, locOption.label);
+      const parsed = this.parseHtml(await this.safeContent(page), provider, locOption.label);
+      if (httpStatus >= 400 && parsed.length === 0 && stats) {
+        stats.failures.push({
+          provider: provider.name,
+          query,
+          error: `HTTP ${httpStatus}`,
+        });
+      }
+      return parsed;
     } catch (err) {
+      if (stats) {
+        stats.failures.push({
+          provider: provider.name,
+          query,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
       this.logger.error(`Erro no scrape da combinação [${provider.name} | ${query}]:`, err);
       return [];
     } finally {

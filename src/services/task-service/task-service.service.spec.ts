@@ -89,4 +89,65 @@ describe('TaskService', () => {
       }),
     );
   });
+
+  it('logs structured summary metrics at the end of runScrapeJob and exposes getLastRunMetrics (#31)', async () => {
+    const logSpy = jest.spyOn((service as any).logger, 'log');
+
+    mockLioApply.searchAndClassify.mockResolvedValueOnce({
+      rawCount: 8,
+      uniqueCandidates: [
+        { title: 'Node Dev', company: 'Acme', text: 'Node', url: 'https://acme.com/1' },
+        { title: 'React Dev', company: 'Beta', text: 'React', url: 'https://beta.com/2' },
+      ],
+      approvedJobs: [
+        {
+          title: 'Node Dev',
+          company: 'Acme',
+          score: 88,
+          reason: 'Fit',
+          url: 'https://example.com/job/1',
+          description: 'Node',
+          previewText: 'Node',
+        },
+      ],
+      digestText: 'Digest',
+      metrics: {
+        startedAt: '2026-12-06T00:00:00.000Z',
+        finishedAt: '2026-12-06T00:00:02.000Z',
+        totalDurationMs: 2000,
+        scraping: {
+          durationMs: 1200,
+          rawCount: 8,
+          byProvider: { remotive: 5, 'google-dork': 3 },
+          failures: [{ provider: 'indeed', query: 'Node', error: 'HTTP 403' }],
+        },
+        deduplication: { duplicatesRemoved: 6, uniqueCandidates: 2 },
+        classification: {
+          provider: 'groq',
+          durationMs: 750,
+          evaluatedCount: 2,
+          approvedCount: 1,
+          exhausted: false,
+        },
+        errors: ['[scrape:indeed] HTTP 403'],
+      },
+    });
+
+    await service.runScrapeJob();
+
+    const lastMetrics = service.getLastRunMetrics();
+    expect(lastMetrics).toMatchObject({
+      scraping: {
+        rawCount: 8,
+        byProvider: { remotive: 5, 'google-dork': 3 },
+        failures: [{ provider: 'indeed', query: 'Node', error: 'HTTP 403' }],
+      },
+      deduplication: { duplicatesRemoved: 6, uniqueCandidates: 2 },
+      classification: { provider: 'groq', evaluatedCount: 2, approvedCount: 1 },
+      persistence: { savedCount: 1, whatsappNotified: true },
+      errors: ['[scrape:indeed] HTTP 403'],
+    });
+
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('📊 [Metrics] Resumo da execução: {'));
+  });
 });

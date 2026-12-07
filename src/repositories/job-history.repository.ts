@@ -57,6 +57,27 @@ export class JobHistoryRepository implements OnModuleInit, OnModuleDestroy {
     await this.pool?.end();
   }
 
+  async ping(): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
+    const start = Date.now();
+    if (!this.pool) {
+      return {
+        ok: false,
+        latencyMs: 0,
+        error: 'Pool PostgreSQL não inicializado.',
+      };
+    }
+    try {
+      await this.pool.query('SELECT 1');
+      return { ok: true, latencyMs: Date.now() - start };
+    } catch (error) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - start,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
   private ensureDb() {
     if (!this.db) {
       throw new Error('JobHistoryRepository não inicializado (onModuleInit não executado).');

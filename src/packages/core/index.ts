@@ -1,6 +1,7 @@
 export { type NormalizedCandidateJob } from '../../interfaces/JobCandidateInput/IjobcandidateInput';
 export { type JobEvaluationResult, type ProviderDefinition, type ProviderOverrideEntry, type ProviderProtocol, type ClassifierProviderConfig, type ClassifierProviderType } from '../../interfaces/classifier/classifier.interface';
 export { type ApprovedJobDto } from '../../interfaces/job-digest/job-digest.interface';
+export { type HealthCheckResponseDto, type PipelineExecutionMetrics } from '../../interfaces/health/health.interface';
 export { type NoulQuestion, type SystemOneClient, type SystemOneRequest, type SystemOneResponse, type UserProfileCriteria } from '../../interfaces/classifier/system-one.interface';
 export { createLioApply, type LioApplyInstance } from './create-lio-apply';
 export { LioApplyCoreService } from './core.service';
