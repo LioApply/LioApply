@@ -64,12 +64,14 @@ export interface ApplicationsSummaryDto {
 
 export interface ApplicationJsonStore {
   nextId: number;
+  lastEmailUid?: number;
   applications: JobApplicationDto[];
 }
 
 export type CreateApplicationInput = Partial<CreateApplicationDto> & {
   source?: ApplicationEventSource;
   summary?: string;
+  emailMessageId?: string;
 };
 
 export type UpdateApplicationInput = Partial<UpdateApplicationDto> & {
@@ -140,17 +142,21 @@ export interface ParsedInboxEmail {
 }
 
 export interface EmailUpdateClassification {
-  isJobUpdate: boolean;
+  action: 'create' | 'update' | 'ignore';
   matchedApplicationId?: number;
+  sentJobId?: number;
+  title?: string;
+  company?: string;
   newStatus?: ApplicationStatus;
   summary?: string;
 }
 
 export interface EmailSyncUpdateItem {
+  action: 'created' | 'updated';
   applicationId: number;
   title: string;
   company: string;
-  fromStatus: ApplicationStatus;
+  fromStatus: ApplicationStatus | null;
   toStatus: ApplicationStatus;
   summary: string;
   emailSubject: string;

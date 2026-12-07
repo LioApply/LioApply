@@ -66,6 +66,7 @@ export class ApplicationTrackingService {
         ...(company && !existing.company ? { company } : {}),
         source: input.source || 'manual',
         summary: input.summary,
+        emailMessageId: input.emailMessageId,
       }))!;
     }
 

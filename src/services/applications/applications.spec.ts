@@ -241,8 +241,12 @@ describe('Job Application Tracking, Board & IMAP Email Sync (#16)', () => {
 
       expect(classifyRecruitmentEmail(mockEmails[0], [acmeApp]).newStatus).toBe('interview');
 
-      // First sync applies 2 updates and sends 1 batch WhatsApp message
-      const firstRun = await emailSync.syncInbox(async () => mockEmails);
+      // First sync applies 2 updates, advances UID cursor to 12, and sends 1 batch WhatsApp message
+      const fetchCalls: number[] = [];
+      const firstRun = await emailSync.syncInbox(async (_cfg, _max, afterUid = 0) => {
+        fetchCalls.push(afterUid);
+        return mockEmails.filter((e) => e.uid > afterUid);
+      });
       expect(firstRun.scannedEmails).toBe(3);
       expect(firstRun.updatesApplied).toHaveLength(2);
       expect(sendMessage).toHaveBeenCalledTimes(1);
@@ -252,11 +256,119 @@ describe('Job Application Tracking, Board & IMAP Email Sync (#16)', () => {
       expect(updatedAcme.status).toBe('interview');
       expect(updatedBeta.status).toBe('rejected');
 
-      // Second sync with same emails skips already processed Message-IDs
-      const secondRun = await emailSync.syncInbox(async () => mockEmails);
-      expect(secondRun.skippedAlreadyProcessed).toBe(2);
+      // Second sync passes afterUid=12 cursor so 0 old emails are re-fetched
+      const secondRun = await emailSync.syncInbox(async (_cfg, _max, afterUid = 0) => {
+        fetchCalls.push(afterUid);
+        return mockEmails.filter((e) => e.uid > afterUid);
+      });
+      expect(fetchCalls).toEqual([0, 12]);
+      expect(secondRun.scannedEmails).toBe(0);
       expect(secondRun.updatesApplied).toHaveLength(0);
       expect(sendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('auto-discovers untracked applications and uses batch LLM classification for natural recruiter emails', async () => {
+      process.env.EMAIL_ADDRESS = 'user@gmail.com';
+      process.env.EMAIL_APP_PASSWORD = 'abcd efgh ijkl mnop';
+
+      const repo = new ApplicationRepository(storageFile);
+      const tracking = new ApplicationTrackingService(repo);
+      const sendMessage = jest.fn().mockResolvedValue({});
+      const mockHistory = {
+        getRecentJobs: jest.fn().mockResolvedValue([
+          { id: 77, title: 'AI Engineer Pleno', company: 'Vercel', url: 'https://vercel.com/jobs/77' },
+        ]),
+        getJobById: jest.fn().mockResolvedValue({
+          id: 77,
+          title: 'AI Engineer Pleno',
+          company: 'Vercel',
+          url: 'https://vercel.com/jobs/77',
+        }),
+      } as unknown as JobHistoryRepository;
+      const trackingWithHistory = new ApplicationTrackingService(repo, mockHistory);
+
+      const chatCompletion = jest.fn().mockResolvedValue(
+        JSON.stringify({
+          decisions: [
+            {
+              uid: 201,
+              action: 'create',
+              sentJobId: 77,
+              title: 'AI Engineer Pleno',
+              company: 'Vercel',
+              status: 'applied',
+              summary: 'Confirmação de candidatura na Vercel',
+            },
+            {
+              uid: 202,
+              action: 'create',
+              title: 'Full Stack Developer',
+              company: 'Linear',
+              status: 'interview',
+              summary: 'Recrutadora convidou para bate-papo quinta às 15h',
+            },
+          ],
+        }),
+      );
+
+      const mockLlmProvider = {
+        id: 'groq',
+        supportsChat: true,
+        isConfigured: () => true,
+        resolveChatConfig: () => ({ providerLabel: 'Groq', model: 'test', apiKey: 'k', baseUrl: 'u' }),
+        chatCompletion,
+      };
+
+      const emailSync = new EmailSyncService(
+        repo,
+        trackingWithHistory,
+        { sendMessage } as unknown as WhatsappService,
+        mockHistory,
+        [mockLlmProvider as any],
+      );
+
+      const inbox = [
+        {
+          uid: 201,
+          messageId: '<vercel-apply@ashbyhq.com>',
+          from: 'Vercel Careers <no-reply@ashbyhq.com>',
+          subject: 'Thanks for applying to Vercel!',
+          bodyExcerpt: 'We received your application for AI Engineer Pleno.',
+        },
+        {
+          uid: 202,
+          messageId: '<linear-chat@linear.app>',
+          from: 'Sarah (Linear Talent) <sarah@linear.app>',
+          subject: 'Your profile & Linear',
+          bodyExcerpt: 'Oi! Curtimos muito seu perfil na vaga Full Stack, tem 30 min quinta às 15h?',
+        },
+        {
+          uid: 203,
+          messageId: '<bank@nubank.com.br>',
+          from: 'Conta <no-reply@nubank.com.br>',
+          subject: 'Sua fatura fechou',
+          bodyExcerpt: 'Valor total R$ 100,00',
+        },
+      ];
+
+      // Notice: job_applications starts completely EMPTY — agent discovers both automatically!
+      const res = await emailSync.syncInbox(async () => inbox);
+      expect(chatCompletion).toHaveBeenCalledTimes(1);
+      // Bank invoice (uid 203) was dropped by zero-cost pre-filter before hitting LLM
+      expect(chatCompletion.mock.calls[0][0][1].content).not.toContain('fatura fechou');
+      expect(res.updatesApplied).toHaveLength(2);
+
+      const { applications } = await tracking.listApplications();
+      expect(applications).toHaveLength(2);
+      expect(applications).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ company: 'Vercel', sentJobId: 77, status: 'applied' }),
+          expect.objectContaining({ company: 'Linear', status: 'interview' }),
+        ]),
+      );
+      expect(sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ text: expect.stringContaining('auto-registrada') }),
+      );
     });
   });
 });

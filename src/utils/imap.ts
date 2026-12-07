@@ -146,7 +146,11 @@ export function parseImapFetchResponse(rawDump: string): ParsedInboxEmail[] {
 
 const quoteImap = (v: string): string => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 
-export async function fetchRecentEmailsViaImap(config: EmailImapConfig, maxEmails = 35): Promise<ParsedInboxEmail[]> {
+export async function fetchRecentEmailsViaImap(
+  config: EmailImapConfig,
+  maxEmails = 35,
+  afterUid = 0,
+): Promise<ParsedInboxEmail[]> {
   const socket = await new Promise<tls.TLSSocket>((resolve, reject) => {
     const s = tls.connect({ host: config.host, port: config.port, servername: config.host, timeout: 15000 }, () => resolve(s));
     s.once('error', reject);
@@ -187,11 +191,12 @@ export async function fetchRecentEmailsViaImap(config: EmailImapConfig, maxEmail
     await cmd('A2', 'EXAMINE "INBOX"'); // read-only: never marks unread messages as Seen
 
     const since = formatImapSinceDate(new Date(Date.now() - config.lookbackDays * 86400_000));
-    const searchOut = await cmd('A3', `UID SEARCH SINCE ${since}`);
+    const searchCmd = afterUid > 0 ? `UID SEARCH UID ${afterUid + 1}:*` : `UID SEARCH SINCE ${since}`;
+    const searchOut = await cmd('A3', searchCmd);
     const uids = (searchOut.match(/^\* SEARCH(?:\s+([\d\s]+))?$/m)?.[1] || '')
       .trim()
       .split(/\s+/)
-      .filter((x) => /^\d+$/.test(x))
+      .filter((x) => /^\d+$/.test(x) && Number(x) > afterUid)
       .slice(-maxEmails);
 
     if (!uids.length) {

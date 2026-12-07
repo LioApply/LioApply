@@ -38,6 +38,7 @@ const APPLICATIONS_DDL = `
   CREATE INDEX IF NOT EXISTS idx_job_applications_url ON job_applications (url);
   CREATE INDEX IF NOT EXISTS idx_job_applications_sent_job_id ON job_applications (sent_job_id);
   CREATE INDEX IF NOT EXISTS idx_job_applications_updated_at ON job_applications (updated_at);
+  CREATE TABLE IF NOT EXISTS lioapply_kv (key TEXT PRIMARY KEY, val TEXT NOT NULL);
 `;
 
 @Injectable()
@@ -137,7 +138,7 @@ export class ApplicationRepository implements OnModuleInit, OnModuleDestroy {
         toStatus: status,
         source: input.source || 'manual',
         summary: input.summary || `Vaga registrada com status "${status}".`,
-        emailMessageId: null,
+        emailMessageId: input.emailMessageId ?? null,
         createdAt: nowIso,
       },
     ];
@@ -276,12 +277,38 @@ export class ApplicationRepository implements OnModuleInit, OnModuleDestroy {
     return { total: all.length, byStatus, storageBackend: this.getStorageBackend() };
   }
 
+  async getEmailCursor(account: string): Promise<number> {
+    await this.ready();
+    if (!this.db || !this.pool) return this.readJson().lastEmailUid || 0;
+    const res = await this.pool.query<{ val: string }>('SELECT val FROM lioapply_kv WHERE key = $1', [`imap_uid:${account}`]);
+    return Number(res.rows[0]?.val || 0) || 0;
+  }
+
+  async setEmailCursor(account: string, uid: number): Promise<void> {
+    if (!Number.isInteger(uid) || uid <= 0) return;
+    await this.ready();
+    if (!this.db || !this.pool) {
+      const store = this.readJson();
+      this.writeJson({ ...store, lastEmailUid: Math.max(store.lastEmailUid || 0, uid) });
+      return;
+    }
+    await this.pool.query(
+      `INSERT INTO lioapply_kv (key, val) VALUES ($1, $2)
+       ON CONFLICT (key) DO UPDATE SET val = EXCLUDED.val WHERE EXCLUDED.val::bigint > lioapply_kv.val::bigint`,
+      [`imap_uid:${account}`, String(uid)],
+    );
+  }
+
   private readJson(): ApplicationJsonStore {
     try {
       const file = this.getJsonPath();
       if (!fs.existsSync(file)) return { nextId: 1, applications: [] };
       const parsed = JSON.parse(fs.readFileSync(file, 'utf-8')) as Partial<ApplicationJsonStore>;
-      return { nextId: parsed.nextId || 1, applications: Array.isArray(parsed.applications) ? parsed.applications : [] };
+      return {
+        nextId: parsed.nextId || 1,
+        lastEmailUid: parsed.lastEmailUid || 0,
+        applications: Array.isArray(parsed.applications) ? parsed.applications : [],
+      };
     } catch {
       return { nextId: 1, applications: [] };
     }
