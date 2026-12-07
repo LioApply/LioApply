@@ -5,6 +5,16 @@ All notable changes to **LioApply** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-07
+
+### Added
+- **Job Application Tracking & Hybrid Persistence (#16):** Full funnel tracking (`saved`, `applied`, `screening`, `technical_test`, `interview`, `offer`, `rejected`, `skipped`) with event timeline in PostgreSQL (`job_applications` JSONB) and automatic `~/.lioapply/applications.json` fallback for standalone CLI/MCP usage.
+- **Embedded Kanban & Table Dashboard (`GET /board`) + REST API (#16):** Lightweight single-page board served in `--listen` mode alongside `/applications` CRUD and `POST /applications/sync-email`.
+- **Autonomous Read-Only IMAP Email Sync (#16):** Zero-dependency TLS IMAP connector (`EXAMINE` + `BODY.PEEK`, auto-detected Gmail/Outlook/iCloud/Yahoo/Zoho presets from `EMAIL_ADDRESS` + `EMAIL_APP_PASSWORD`) with incremental `lastUid` cursor, zero-cost pre-filtering, batch LLM classification (`create` / `update` / `ignore`), automatic discovery of external applications, and batch WhatsApp status alerts.
+- **MCP Application Tracking Tools (`@lioapply/mcp`, #16):** Added `lioapply_list_applications`, `lioapply_track_application`, and `lioapply_update_application_status`.
+- **Interactive WhatsApp Commands (#32):** Added `/applied <ID>`, `/skip <ID>`, `/status`, and `/help` on the Evolution API webhook listener.
+- **Configurable `sent_jobs` Retention Policy (#33):** Added `JOB_RETENTION_DAYS` / `search.retentionDays` (default 90 days) pruning old unapplied jobs while preserving active tracked applications.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added
