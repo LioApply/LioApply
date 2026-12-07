@@ -3,6 +3,7 @@ import { AppService } from './app.service';
 import { CreateInstanceDto } from './interfaces/ICreateInstanceDTO/icreateinstancedto.interface';
 import { SendMessageDTO } from './interfaces/SendMessageDTO';
 import { CvOptimizationService } from './services/cv/cv-optimization.service';
+import { WhatsappCommandService } from './services/whatsapp-service/whatsapp-command.service';
 import { WhatsappService } from './services/whatsapp-service/whatsapp-service.service';
 import { ApiKeyAuthGuard, HttpValidationPipe, WebhookSecretGuard } from './utils/http-security';
 
@@ -13,6 +14,7 @@ export class AppController {
     private readonly appService: AppService,
     private readonly whatsappService: WhatsappService,
     @Optional() private readonly cvOptimizationService?: CvOptimizationService,
+    @Optional() private readonly whatsappCommandService?: WhatsappCommandService,
   ) {}
 
   @Get()
@@ -49,6 +51,9 @@ export class AppController {
   @Post('webhook/evolution')
   @UseGuards(WebhookSecretGuard)
   handleEvolutionWebhook(@Body() payload: Record<string, unknown>) {
+    if (this.whatsappCommandService) {
+      return this.whatsappCommandService.handleWebhook(payload);
+    }
     if (!this.cvOptimizationService) {
       return { status: 'ignored', reason: 'CvOptimizationService unavailable' };
     }

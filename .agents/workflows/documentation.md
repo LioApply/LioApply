@@ -161,7 +161,7 @@ When running in listener mode (`node dist/main.js --listen`), NestJS exposes the
 - `POST /instance/create` — Creates a WhatsApp instance on Evolution API (`CreateInstanceDto`).
 - `GET /instance/connect/:instanceName` — Retrieves connection/QR status for an Evolution API instance.
 - `POST /message/sendText/:instanceName` — Sends a WhatsApp text message (`SendMessageDTO`).
-- `POST /webhook/evolution` — Evolution API webhook listener for on-demand `/cv <jobId>` or `/cv <url_or_description>` commands; generates the tailored Typst PDF and sends it back via WhatsApp.
+- `POST /webhook/evolution` — Evolution API webhook listener for WhatsApp commands (`/cv <ID>`, `/cv <url_or_description>`, `/applied <ID>`, `/skip <ID>`, `/status`, `/help`).
 
 ### Programmatic SDK & NestJS DI (`@lioapply/*`)
 - `@lioapply/core`: `createLioApply(options)` (`scrapeJobs`, `classifyJobs`, `searchAndClassify`, `buildSystemOneClassificationState`, `optimizeCv`) and `LioApplyCoreModule.register(options)` exporting `ClassifierService` and the 5 provider services.

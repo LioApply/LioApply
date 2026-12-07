@@ -3,6 +3,7 @@ import { AppService } from './app.service';
 import { AppController } from './app.controller';
 import { ApplicationsController } from './controllers/applications.controller';
 import { ConfigModule } from '@nestjs/config';
+import { WhatsappCommandService } from './services/whatsapp-service/whatsapp-command.service';
 import { WhatsappService } from './services/whatsapp-service/whatsapp-service.service';
 import { TaskService } from './services/task-service/task-service.service';
 import { ApplicationRepository } from './repositories/application.repository';
@@ -26,6 +27,7 @@ import { JobPageMetadataService } from './services/cv/job-page-metadata.service'
   providers: [
     AppService,
     WhatsappService,
+    WhatsappCommandService,
     TaskService,
     JobHistoryRepository,
     ApplicationRepository,
