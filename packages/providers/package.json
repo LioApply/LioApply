@@ -1,6 +1,6 @@
 {
   "name": "@lioapply/providers",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "LioApply Injectable Job Providers (LinkedIn, Glassdoor, Remotar, Indeed, Remotive, GitHub Vagas, RSS, Google Dork) with subpath exports",
   "main": "../../dist/packages/providers/index.js",
   "types": "../../dist/packages/providers/index.d.ts",

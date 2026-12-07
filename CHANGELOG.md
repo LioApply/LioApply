@@ -5,6 +5,18 @@ All notable changes to **LioApply** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-07
+
+### Added
+- **Pluggable HTTP/JSON/RSS & ATS Dork Providers (`@lioapply/providers`):** Added `indeed()`, `remotive()`, `githubVagas()`, `weworkremotely()` / `rssFeed()` (#30), and `googleDork()` (#9) with a native zero-key DuckDuckGo backend (`ddg`), optional official API backends (`brave`, `google-cse`, `searxng`), and dedicated `search.googleDork` custom queries in `jobs.config.yaml`.
+- **LLM Provider Fallback Chain (#13):** Automatic multi-provider failover across `ClassifierService` and `CvLlmService` (`fallbackProviders` / `CLASSIFIER_FALLBACK_PROVIDERS`) when primary providers hit rate limits or transient outages.
+- **HTTP Authentication & Runtime Validation (#28):** Added `ApiKeyAuthGuard`, `WebhookSecretGuard`, and `HttpValidationPipe` protecting listener endpoints.
+- **Healthcheck & Structured Execution Metrics (#31):** Added `GET /health` (`200 OK` / `503 Service Unavailable` with PostgreSQL ping latency and `lastRunMetrics`) and structured JSON run summaries (`scraping` by provider, `deduplication`, `classification`, `persistence`, duration, and errors).
+
+### Fixed
+- **Provider Config Precedence & Strict Validation:** Fixed `AppModule` / `LioApplyCoreModule` / `createLioApply` ignoring `SEARCH_PROVIDERS` and `search.providers` in `jobs.config.yaml`, and made `resolveProviders()` fail fast on unknown provider names.
+- **Canonical URL Deduplication:** Added canonical URL deduplication alongside title/company normalization and fixed Evolution webhook `apikey` handling.
+
 ## [0.1.0] - 2026-11-17
 
 ### Added
