@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
-import { LIOAPPLY_INSTANCE, type LioApplyInstance } from '@lioapply/core';
+import { JobConfigService, LIOAPPLY_INSTANCE, type LioApplyInstance } from '@lioapply/core';
 import { JobHistoryRepository } from '../../repositories/job-history.repository';
 import { WhatsappService } from '../whatsapp-service/whatsapp-service.service';
 import { JobDigestFormatter } from './job-digest.formatter';
@@ -18,6 +18,7 @@ export class TaskService {
     private readonly digestFormatter: JobDigestFormatter,
     @Optional() @Inject(LIOAPPLY_INSTANCE) private readonly lio?: LioApplyInstance,
     @Optional() private readonly emailSyncService?: EmailSyncService,
+    @Optional() private readonly configService?: JobConfigService,
   ) {}
 
   getLastRunMetrics(): PipelineExecutionMetrics | null {
@@ -154,6 +155,11 @@ export class TaskService {
 
       this.lastRunMetrics = summary;
       this.logger.log(`📊 [Metrics] Resumo da execução: ${JSON.stringify(summary)}`);
+
+      const retentionDays = this.configService?.getRetentionDays?.() ?? (Number(process.env.JOB_RETENTION_DAYS || 90));
+      if (retentionDays > 0 && typeof this.historyRepository.pruneExpiredJobs === 'function') {
+        await this.historyRepository.pruneExpiredJobs(retentionDays).catch(() => undefined);
+      }
     }
   }
 }

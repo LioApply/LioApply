@@ -155,6 +155,42 @@ export class JobHistoryRepository implements OnModuleInit, OnModuleDestroy {
     await db.delete(sentJobs).where(inArray(sentJobs.id, ids));
   }
 
+  /**
+   * Deletes expired `sent_jobs` older than `retentionDays`, strictly preserving any job
+   * linked to a non-skipped tracked application in `job_applications` (#16 / #33).
+   */
+  async pruneExpiredJobs(retentionDays: number): Promise<number> {
+    if (!Number.isFinite(retentionDays) || retentionDays <= 0 || !this.pool) return 0;
+    const days = Math.floor(retentionDays);
+
+    try {
+      const regRes = await this.pool.query<{ reg: string | null }>(
+        `SELECT to_regclass('public.job_applications') AS reg`,
+      );
+      const hasApplicationsTable = Boolean(regRes.rows[0]?.reg);
+
+      const queryText = hasApplicationsTable
+        ? `DELETE FROM sent_jobs s
+           WHERE s.sent_at < NOW() - ($1::int * INTERVAL '1 day')
+             AND NOT EXISTS (
+               SELECT 1 FROM job_applications a
+               WHERE (a.sent_job_id = s.id OR (a.url <> '' AND a.url = s.url))
+                 AND a.status <> 'skipped'
+             )`
+        : `DELETE FROM sent_jobs WHERE sent_at < NOW() - ($1::int * INTERVAL '1 day')`;
+
+      const res = await this.pool.query(queryText, [days]);
+      const removed = res.rowCount || 0;
+      if (removed > 0) {
+        this.logger.log(`🧹 Retenção sent_jobs (>${days}d): ${removed} vaga(s) antiga(s) removida(s).`);
+      }
+      return removed;
+    } catch (error) {
+      this.logger.warn(`⚠️ Falha ao executar retenção de sent_jobs: ${error instanceof Error ? error.message : error}`);
+      return 0;
+    }
+  }
+
   private async safeQuery<T>(errorMsg: string, fallback: T, query: () => Promise<T>): Promise<T> {
     try {
       return await query();

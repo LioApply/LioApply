@@ -150,4 +150,22 @@ describe('TaskService', () => {
 
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('📊 [Metrics] Resumo da execução: {'));
   });
+
+  it('prunes expired sent_jobs while preserving non-skipped tracked applications (#33)', async () => {
+    const queryMock = jest
+      .fn()
+      .mockResolvedValueOnce({ rows: [{ reg: 'job_applications' }] })
+      .mockResolvedValueOnce({ rowCount: 4 });
+
+    const repo = new JobHistoryRepository();
+    (repo as any).pool = { query: queryMock };
+
+    const removed = await repo.pruneExpiredJobs(60);
+    expect(removed).toBe(4);
+    expect(queryMock).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining("AND a.status <> 'skipped'"),
+      [60],
+    );
+  });
 });

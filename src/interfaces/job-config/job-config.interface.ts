@@ -10,6 +10,7 @@ export interface AppJobConfig {
     locations: ILocationOption[];
     providers?: string[];
     googleDork?: GoogleDorkConfig;
+    retentionDays?: number;
   };
   profile?: Partial<UserProfileCriteria>;
   classifier?: Partial<ClassifierProviderConfig>;

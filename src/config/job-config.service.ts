@@ -59,6 +59,13 @@ export class JobConfigService implements OnModuleInit {
 
   getGoogleDorkConfig = (): GoogleDorkConfig | undefined => this.config?.search?.googleDork;
 
+  getRetentionDays(): number {
+    const raw = process.env.JOB_RETENTION_DAYS ?? this.config?.search?.retentionDays;
+    if (raw === undefined || raw === null || raw === '') return 90;
+    const days = Number(raw);
+    return Number.isFinite(days) && days >= 0 ? Math.floor(days) : 90;
+  }
+
   getUserProfile(): UserProfileCriteria {
     const p = this.config?.profile;
     return {
@@ -121,6 +128,8 @@ export class JobConfigService implements OnModuleInit {
           ? search.providers.map((x: string) => String(x).trim()).filter(Boolean)
           : undefined,
         googleDork: normalizedDork,
+        retentionDays:
+          search.retentionDays !== undefined ? Number(search.retentionDays) : undefined,
       },
       profile: asObj<AppJobConfig['profile']>(raw?.profile),
       classifier: asObj<AppJobConfig['classifier']>(raw?.classifier),

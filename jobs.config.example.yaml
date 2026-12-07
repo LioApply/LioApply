@@ -6,6 +6,9 @@
 # ==============================================================================
 
 search:
+  # Dias de retenção de histórico bruto em sent_jobs (0 desativa; vagas aplicadas nunca são apagadas):
+  # retentionDays: 90
+
   # Provedores ativos (linkedin | glassdoor | remotar | indeed | remotive | github-vagas | weworkremotely | google-dork)
   # providers:
   #   - "linkedin"
