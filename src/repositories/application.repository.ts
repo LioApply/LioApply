@@ -1,15 +1,15 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
-import { desc, eq, inArray } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import { drizzle, NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { Pool } from 'pg';
-import { jobApplicationEvents, jobApplications } from '../database/schema';
+import { jobApplications, JobApplicationRow } from '../database/schema';
 import {
   APPLICATION_STATUSES,
   ApplicationEventDto,
-  ApplicationEventSource,
+  ApplicationJsonStore,
   ApplicationsSummaryDto,
   ApplicationStatus,
   CreateApplicationInput,
@@ -28,59 +28,32 @@ const APPLICATIONS_DDL = `
     description TEXT,
     status TEXT NOT NULL DEFAULT 'applied',
     notes TEXT,
+    events JSONB NOT NULL DEFAULT '[]'::jsonb,
     applied_at TIMESTAMP WITH TIME ZONE,
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
   );
+  ALTER TABLE job_applications ADD COLUMN IF NOT EXISTS events JSONB NOT NULL DEFAULT '[]'::jsonb;
   CREATE INDEX IF NOT EXISTS idx_job_applications_status ON job_applications (status);
-  CREATE INDEX IF NOT EXISTS idx_job_applications_company ON job_applications (company);
   CREATE INDEX IF NOT EXISTS idx_job_applications_url ON job_applications (url);
   CREATE INDEX IF NOT EXISTS idx_job_applications_sent_job_id ON job_applications (sent_job_id);
   CREATE INDEX IF NOT EXISTS idx_job_applications_updated_at ON job_applications (updated_at);
-
-  CREATE TABLE IF NOT EXISTS job_application_events (
-    id SERIAL PRIMARY KEY,
-    application_id INTEGER NOT NULL REFERENCES job_applications(id) ON DELETE CASCADE,
-    from_status TEXT,
-    to_status TEXT NOT NULL,
-    source TEXT NOT NULL DEFAULT 'manual',
-    summary TEXT NOT NULL DEFAULT '',
-    email_message_id TEXT,
-    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
-  );
-  CREATE INDEX IF NOT EXISTS idx_job_app_events_app_id ON job_application_events (application_id);
-  CREATE UNIQUE INDEX IF NOT EXISTS idx_job_app_events_unique_email_msg
-    ON job_application_events (email_message_id)
-    WHERE email_message_id IS NOT NULL;
 `;
-
-interface JsonStoreShape {
-  nextApplicationId: number;
-  nextEventId: number;
-  applications: JobApplicationDto[];
-  events: ApplicationEventDto[];
-}
 
 @Injectable()
 export class ApplicationRepository implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ApplicationRepository.name);
   private pool?: Pool;
-  private db?: NodePgDatabase<{
-    jobApplications: typeof jobApplications;
-    jobApplicationEvents: typeof jobApplicationEvents;
-  }>;
+  private db?: NodePgDatabase<{ jobApplications: typeof jobApplications }>;
   private initialized = false;
-  private readonly customStorageFile?: string;
 
-  constructor(@Optional() customStorageFile?: string) {
-    this.customStorageFile = customStorageFile;
+  constructor(@Optional() private readonly customStorageFile?: string) {}
+
+  getStorageBackend(): 'postgres' | 'json-file' {
+    return this.db ? 'postgres' : 'json-file';
   }
 
-  private getConnectionString(): string {
-    return (process.env.DATABASE_URL || process.env.DATABASE_CONNECTION_URI || '').trim();
-  }
-
-  private getJsonFilePath(): string {
+  private getJsonPath(): string {
     return (
       this.customStorageFile ||
       process.env.LIOAPPLY_APPLICATIONS_FILE ||
@@ -88,37 +61,23 @@ export class ApplicationRepository implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  getStorageBackend(): 'postgres' | 'json-file' {
-    return this.db ? 'postgres' : 'json-file';
-  }
-
   async onModuleInit(): Promise<void> {
     if (this.initialized) return;
-    const conn = this.getConnectionString();
+    const conn = (process.env.DATABASE_URL || process.env.DATABASE_CONNECTION_URI || '').trim();
     if (!conn || this.customStorageFile) {
       this.initialized = true;
-      this.logger.log(`📁 ApplicationRepository usando armazenamento local JSON: ${this.getJsonFilePath()}`);
       return;
     }
 
-    this.pool = new Pool({
-      connectionString: conn,
-      connectionTimeoutMillis: 10000,
-      idleTimeoutMillis: 30000,
-    });
-    this.pool.on('error', (err) => {
-      this.logger.error('Erro inesperado no pool PostgreSQL (ApplicationRepository):', err);
-    });
-    this.db = drizzle(this.pool, { schema: { jobApplications, jobApplicationEvents } });
+    this.pool = new Pool({ connectionString: conn, connectionTimeoutMillis: 10000, idleTimeoutMillis: 30000 });
+    this.pool.on('error', (err) => this.logger.error('Erro no pool PostgreSQL (ApplicationRepository):', err));
+    this.db = drizzle(this.pool, { schema: { jobApplications } });
 
     try {
       await this.pool.query(APPLICATIONS_DDL);
       this.initialized = true;
-      this.logger.log('✅ Tabelas job_applications e job_application_events verificadas no PostgreSQL.');
-    } catch (error) {
-      this.logger.warn(
-        `⚠️ PostgreSQL indisponível em ApplicationRepository (${error instanceof Error ? error.message : error}). Ativando fallback JSON local.`,
-      );
+    } catch (err) {
+      this.logger.warn(`⚠️ PostgreSQL indisponível (${err instanceof Error ? err.message : err}); usando JSON local.`);
       await this.pool.end().catch(() => undefined);
       this.pool = undefined;
       this.db = undefined;
@@ -130,133 +89,63 @@ export class ApplicationRepository implements OnModuleInit, OnModuleDestroy {
     await this.pool?.end();
   }
 
-  private async ensureInitialized(): Promise<void> {
-    if (!this.initialized) {
-      await this.onModuleInit();
-    }
+  private async ready(): Promise<void> {
+    if (!this.initialized) await this.onModuleInit();
   }
 
   async list(options?: { status?: ApplicationStatus; includeEvents?: boolean }): Promise<JobApplicationDto[]> {
-    await this.ensureInitialized();
-    if (!this.db) {
-      const store = this.readJsonStore();
-      const filtered = options?.status
-        ? store.applications.filter((a) => a.status === options.status)
-        : [...store.applications];
-      filtered.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-      if (!options?.includeEvents) return filtered;
-      return filtered.map((app) => ({
-        ...app,
-        events: store.events
-          .filter((e) => e.applicationId === app.id)
-          .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-      }));
-    }
+    await this.ready();
+    const items = this.db
+      ? (
+          await (options?.status
+            ? this.db.select().from(jobApplications).where(eq(jobApplications.status, options.status)).orderBy(desc(jobApplications.updated_at))
+            : this.db.select().from(jobApplications).orderBy(desc(jobApplications.updated_at)))
+        ).map((r) => this.mapRow(r))
+      : this.readJson()
+          .applications.filter((a) => !options?.status || a.status === options.status)
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
-    let query = this.db.select().from(jobApplications).$dynamic();
-    if (options?.status) {
-      query = query.where(eq(jobApplications.status, options.status));
-    }
-    const rows = await query.orderBy(desc(jobApplications.updated_at));
-    if (!options?.includeEvents || rows.length === 0) {
-      return rows.map((r) => this.mapRow(r));
-    }
-
-    const ids = rows.map((r) => r.id);
-    const eventRows = await this.db
-      .select()
-      .from(jobApplicationEvents)
-      .where(inArray(jobApplicationEvents.application_id, ids))
-      .orderBy(desc(jobApplicationEvents.created_at));
-
-    const byApp = new Map<number, ApplicationEventDto[]>();
-    for (const ev of eventRows) {
-      const list = byApp.get(ev.application_id) || [];
-      list.push(this.mapEventRow(ev));
-      byApp.set(ev.application_id, list);
-    }
-
-    return rows.map((r) => ({
-      ...this.mapRow(r),
-      events: byApp.get(r.id) || [],
-    }));
+    return options?.includeEvents ? items : items.map(({ events: _, ...rest }) => ({ ...rest, events: [] }));
   }
 
   async getById(id: number): Promise<JobApplicationDto | null> {
-    await this.ensureInitialized();
-    if (!this.db) {
-      const store = this.readJsonStore();
-      const found = store.applications.find((a) => a.id === id);
-      if (!found) return null;
-      return {
-        ...found,
-        events: store.events
-          .filter((e) => e.applicationId === id)
-          .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-      };
-    }
-
+    await this.ready();
+    if (!this.db) return this.readJson().applications.find((a) => a.id === id) || null;
     const [row] = await this.db.select().from(jobApplications).where(eq(jobApplications.id, id)).limit(1);
-    if (!row) return null;
-    const events = await this.db
-      .select()
-      .from(jobApplicationEvents)
-      .where(eq(jobApplicationEvents.application_id, id))
-      .orderBy(desc(jobApplicationEvents.created_at));
-    return {
-      ...this.mapRow(row),
-      events: events.map((e) => this.mapEventRow(e)),
-    };
+    return row ? this.mapRow(row) : null;
   }
 
   async findExisting(criteria: { sentJobId?: number; url?: string }): Promise<JobApplicationDto | null> {
-    await this.ensureInitialized();
     const cleanUrl = criteria.url?.trim();
-
-    if (!this.db) {
-      const store = this.readJsonStore();
-      const match = store.applications.find(
-        (a) =>
-          (criteria.sentJobId && a.sentJobId === criteria.sentJobId) ||
-          (cleanUrl && a.url && a.url === cleanUrl),
-      );
-      return match ? this.getById(match.id) : null;
-    }
-
-    if (criteria.sentJobId) {
-      const [bySent] = await this.db
-        .select()
-        .from(jobApplications)
-        .where(eq(jobApplications.sent_job_id, criteria.sentJobId))
-        .limit(1);
-      if (bySent) return this.getById(bySent.id);
-    }
-    if (cleanUrl) {
-      const [byUrl] = await this.db
-        .select()
-        .from(jobApplications)
-        .where(eq(jobApplications.url, cleanUrl))
-        .limit(1);
-      if (byUrl) return this.getById(byUrl.id);
-    }
-    return null;
+    const all = await this.list({ includeEvents: true });
+    return (
+      all.find(
+        (a) => (criteria.sentJobId && a.sentJobId === criteria.sentJobId) || (cleanUrl && a.url === cleanUrl),
+      ) || null
+    );
   }
 
   async create(input: CreateApplicationInput & { title: string }): Promise<JobApplicationDto> {
-    await this.ensureInitialized();
+    await this.ready();
     const now = new Date();
     const nowIso = now.toISOString();
     const status: ApplicationStatus = input.status || 'applied';
-    const source: ApplicationEventSource = input.source || 'manual';
     const appliedAt = status === 'saved' || status === 'skipped' ? null : now;
-    const eventSummary = input.summary || `Vaga registrada com status "${status}".`;
+    const events: ApplicationEventDto[] = [
+      {
+        fromStatus: null,
+        toStatus: status,
+        source: input.source || 'manual',
+        summary: input.summary || `Vaga registrada com status "${status}".`,
+        emailMessageId: null,
+        createdAt: nowIso,
+      },
+    ];
 
     if (!this.db) {
-      const store = this.readJsonStore();
-      const id = store.nextApplicationId++;
-      const eventId = store.nextEventId++;
-      const app: JobApplicationDto = {
-        id,
+      const store = this.readJson();
+      const created: JobApplicationDto = {
+        id: store.nextId++,
         sentJobId: input.sentJobId ?? null,
         title: input.title,
         company: input.company || '',
@@ -268,24 +157,14 @@ export class ApplicationRepository implements OnModuleInit, OnModuleDestroy {
         appliedAt: appliedAt ? nowIso : null,
         createdAt: nowIso,
         updatedAt: nowIso,
+        events,
       };
-      const ev: ApplicationEventDto = {
-        id: eventId,
-        applicationId: id,
-        fromStatus: null,
-        toStatus: status,
-        source,
-        summary: eventSummary,
-        emailMessageId: null,
-        createdAt: nowIso,
-      };
-      store.applications.push(app);
-      store.events.push(ev);
-      this.writeJsonStore(store);
-      return { ...app, events: [ev] };
+      store.applications.push(created);
+      this.writeJson(store);
+      return created;
     }
 
-    const [inserted] = await this.db
+    const [row] = await this.db
       .insert(jobApplications)
       .values({
         sent_job_id: input.sentJobId ?? null,
@@ -296,32 +175,16 @@ export class ApplicationRepository implements OnModuleInit, OnModuleDestroy {
         description: input.description ?? null,
         status,
         notes: input.notes ?? null,
+        events,
         applied_at: appliedAt,
         created_at: now,
         updated_at: now,
       })
       .returning();
-
-    const [insertedEvent] = await this.db
-      .insert(jobApplicationEvents)
-      .values({
-        application_id: inserted.id,
-        from_status: null,
-        to_status: status,
-        source,
-        summary: eventSummary,
-        created_at: now,
-      })
-      .returning();
-
-    return {
-      ...this.mapRow(inserted),
-      events: [this.mapEventRow(insertedEvent)],
-    };
+    return this.mapRow(row);
   }
 
   async update(id: number, patch: UpdateApplicationInput): Promise<JobApplicationDto | null> {
-    await this.ensureInitialized();
     const existing = await this.getById(id);
     if (!existing) return null;
 
@@ -329,158 +192,108 @@ export class ApplicationRepository implements OnModuleInit, OnModuleDestroy {
     const nowIso = now.toISOString();
     const nextStatus = patch.status ?? existing.status;
     const statusChanged = nextStatus !== existing.status;
-    const shouldStampAppliedAt =
-      !existing.appliedAt && nextStatus !== 'saved' && nextStatus !== 'skipped';
+    const stampApplied = !existing.appliedAt && nextStatus !== 'saved' && nextStatus !== 'skipped';
 
-    if (!this.db) {
-      const store = this.readJsonStore();
-      const idx = store.applications.findIndex((a) => a.id === id);
-      if (idx === -1) return null;
-
-      const updated: JobApplicationDto = {
-        ...store.applications[idx],
-        ...(patch.title !== undefined ? { title: patch.title } : {}),
-        ...(patch.company !== undefined ? { company: patch.company } : {}),
-        ...(patch.url !== undefined ? { url: patch.url } : {}),
-        ...(patch.location !== undefined ? { location: patch.location } : {}),
-        ...(patch.description !== undefined ? { description: patch.description } : {}),
-        ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
-        status: nextStatus,
-        appliedAt: shouldStampAppliedAt ? nowIso : store.applications[idx].appliedAt ?? null,
-        updatedAt: nowIso,
-      };
-      store.applications[idx] = updated;
-
-      if (statusChanged || patch.summary || patch.emailMessageId) {
-        store.events.push({
-          id: store.nextEventId++,
-          applicationId: id,
-          fromStatus: existing.status,
-          toStatus: nextStatus,
-          source: patch.source || 'manual',
-          summary:
-            patch.summary ||
-            (statusChanged
-              ? `Status alterado de "${existing.status}" para "${nextStatus}".`
-              : 'Informações atualizadas.'),
-          emailMessageId: patch.emailMessageId ?? null,
-          createdAt: nowIso,
-        });
-      }
-      this.writeJsonStore(store);
-      return this.getById(id);
-    }
-
-    await this.db
-      .update(jobApplications)
-      .set({
-        ...(patch.title !== undefined ? { title: patch.title } : {}),
-        ...(patch.company !== undefined ? { company: patch.company } : {}),
-        ...(patch.url !== undefined ? { url: patch.url } : {}),
-        ...(patch.location !== undefined ? { location: patch.location } : {}),
-        ...(patch.description !== undefined ? { description: patch.description } : {}),
-        ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
-        status: nextStatus,
-        ...(shouldStampAppliedAt ? { applied_at: now } : {}),
-        updated_at: now,
-      })
-      .where(eq(jobApplications.id, id));
-
+    const events = [...(existing.events || [])];
     if (statusChanged || patch.summary || patch.emailMessageId) {
-      await this.db.insert(jobApplicationEvents).values({
-        application_id: id,
-        from_status: existing.status,
-        to_status: nextStatus,
+      events.unshift({
+        fromStatus: existing.status,
+        toStatus: nextStatus,
         source: patch.source || 'manual',
         summary:
           patch.summary ||
-          (statusChanged
-            ? `Status alterado de "${existing.status}" para "${nextStatus}".`
-            : 'Informações atualizadas.'),
-        email_message_id: patch.emailMessageId ?? null,
-        created_at: now,
+          (statusChanged ? `Status alterado de "${existing.status}" para "${nextStatus}".` : 'Informações atualizadas.'),
+        emailMessageId: patch.emailMessageId ?? null,
+        createdAt: nowIso,
       });
     }
 
-    return this.getById(id);
+    const merged: JobApplicationDto = {
+      ...existing,
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.company !== undefined ? { company: patch.company } : {}),
+      ...(patch.url !== undefined ? { url: patch.url } : {}),
+      ...(patch.location !== undefined ? { location: patch.location } : {}),
+      ...(patch.description !== undefined ? { description: patch.description } : {}),
+      ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
+      status: nextStatus,
+      appliedAt: stampApplied ? nowIso : existing.appliedAt ?? null,
+      updatedAt: nowIso,
+      events,
+    };
+
+    if (!this.db) {
+      const store = this.readJson();
+      const idx = store.applications.findIndex((a) => a.id === id);
+      if (idx === -1) return null;
+      store.applications[idx] = merged;
+      this.writeJson(store);
+      return merged;
+    }
+
+    const [row] = await this.db
+      .update(jobApplications)
+      .set({
+        title: merged.title,
+        company: merged.company,
+        url: merged.url,
+        location: merged.location,
+        description: merged.description,
+        notes: merged.notes,
+        status: merged.status,
+        events: merged.events,
+        ...(stampApplied ? { applied_at: now } : {}),
+        updated_at: now,
+      })
+      .where(eq(jobApplications.id, id))
+      .returning();
+    return row ? this.mapRow(row) : null;
   }
 
   async delete(id: number): Promise<boolean> {
-    await this.ensureInitialized();
+    await this.ready();
     if (!this.db) {
-      const store = this.readJsonStore();
-      const before = store.applications.length;
-      store.applications = store.applications.filter((a) => a.id !== id);
-      store.events = store.events.filter((e) => e.applicationId !== id);
-      if (store.applications.length === before) return false;
-      this.writeJsonStore(store);
+      const store = this.readJson();
+      const filtered = store.applications.filter((a) => a.id !== id);
+      if (filtered.length === store.applications.length) return false;
+      this.writeJson({ ...store, applications: filtered });
       return true;
     }
-
-    const deleted = await this.db
-      .delete(jobApplications)
-      .where(eq(jobApplications.id, id))
-      .returning({ id: jobApplications.id });
+    const deleted = await this.db.delete(jobApplications).where(eq(jobApplications.id, id)).returning({ id: jobApplications.id });
     return deleted.length > 0;
   }
 
   async hasProcessedEmailMessageId(messageId: string): Promise<boolean> {
     if (!messageId.trim()) return false;
-    await this.ensureInitialized();
-    if (!this.db) {
-      const store = this.readJsonStore();
-      return store.events.some((e) => e.emailMessageId === messageId);
-    }
-
-    const [found] = await this.db
-      .select({ id: jobApplicationEvents.id })
-      .from(jobApplicationEvents)
-      .where(eq(jobApplicationEvents.email_message_id, messageId))
-      .limit(1);
-    return Boolean(found);
+    const all = await this.list({ includeEvents: true });
+    return all.some((app) => app.events.some((ev) => ev.emailMessageId === messageId));
   }
 
   async getSummary(): Promise<ApplicationsSummaryDto> {
     const all = await this.list();
-    const byStatus = Object.fromEntries(APPLICATION_STATUSES.map((s) => [s, 0])) as Record<
-      ApplicationStatus,
-      number
-    >;
-    for (const app of all) {
-      byStatus[app.status] = (byStatus[app.status] ?? 0) + 1;
-    }
-    return {
-      total: all.length,
-      byStatus,
-      storageBackend: this.getStorageBackend(),
-    };
+    const byStatus = Object.fromEntries(APPLICATION_STATUSES.map((s) => [s, 0])) as Record<ApplicationStatus, number>;
+    for (const app of all) byStatus[app.status] = (byStatus[app.status] ?? 0) + 1;
+    return { total: all.length, byStatus, storageBackend: this.getStorageBackend() };
   }
 
-  private readJsonStore(): JsonStoreShape {
-    const filePath = this.getJsonFilePath();
+  private readJson(): ApplicationJsonStore {
     try {
-      if (!fs.existsSync(filePath)) {
-        return { nextApplicationId: 1, nextEventId: 1, applications: [], events: [] };
-      }
-      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as Partial<JsonStoreShape>;
-      return {
-        nextApplicationId: parsed.nextApplicationId || 1,
-        nextEventId: parsed.nextEventId || 1,
-        applications: Array.isArray(parsed.applications) ? parsed.applications : [],
-        events: Array.isArray(parsed.events) ? parsed.events : [],
-      };
+      const file = this.getJsonPath();
+      if (!fs.existsSync(file)) return { nextId: 1, applications: [] };
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf-8')) as Partial<ApplicationJsonStore>;
+      return { nextId: parsed.nextId || 1, applications: Array.isArray(parsed.applications) ? parsed.applications : [] };
     } catch {
-      return { nextApplicationId: 1, nextEventId: 1, applications: [], events: [] };
+      return { nextId: 1, applications: [] };
     }
   }
 
-  private writeJsonStore(store: JsonStoreShape): void {
-    const filePath = this.getJsonFilePath();
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, JSON.stringify(store, null, 2), 'utf-8');
+  private writeJson(store: ApplicationJsonStore): void {
+    const file = this.getJsonPath();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(store, null, 2), 'utf-8');
   }
 
-  private mapRow(row: typeof jobApplications.$inferSelect): JobApplicationDto {
+  private mapRow(row: JobApplicationRow): JobApplicationDto {
     return {
       id: row.id,
       sentJobId: row.sent_job_id ?? null,
@@ -494,19 +307,7 @@ export class ApplicationRepository implements OnModuleInit, OnModuleDestroy {
       appliedAt: row.applied_at ? row.applied_at.toISOString() : null,
       createdAt: row.created_at.toISOString(),
       updatedAt: row.updated_at.toISOString(),
-    };
-  }
-
-  private mapEventRow(row: typeof jobApplicationEvents.$inferSelect): ApplicationEventDto {
-    return {
-      id: row.id,
-      applicationId: row.application_id,
-      fromStatus: (row.from_status as ApplicationStatus | null) ?? null,
-      toStatus: row.to_status as ApplicationStatus,
-      source: (row.source as ApplicationEventSource) || 'manual',
-      summary: row.summary || '',
-      emailMessageId: row.email_message_id ?? null,
-      createdAt: row.created_at.toISOString(),
+      events: Array.isArray(row.events) ? row.events : [],
     };
   }
 }

@@ -4,8 +4,8 @@ import { LioApplyOptions, NormalizedCandidateJob, createLioApply } from '../core
 import { typstCvEngine } from '../cv';
 import {
   APPLICATION_STATUSES,
-  ApplicationStatus,
-  isValidApplicationStatus,
+  CreateApplicationDto,
+  UpdateApplicationDto,
 } from '../../interfaces/applications/application.interface';
 import { ApplicationRepository } from '../../repositories/application.repository';
 import { ApplicationTrackingService } from '../../services/applications/application-tracking.service';
@@ -95,54 +95,41 @@ export const LIOAPPLY_MCP_TOOLS: McpToolDefinition[] = [
   },
   {
     name: 'lioapply_list_applications',
-    description:
-      'Lists tracked job applications and funnel summary counts (saved, applied, screening, technical_test, interview, offer, rejected, skipped).',
+    description: 'Lists tracked job applications and funnel summary counts.',
     inputSchema: {
       type: 'object',
       properties: {
-        status: {
-          type: 'string',
-          enum: [...APPLICATION_STATUSES],
-          description: 'Optional status filter.',
-        },
-        includeEvents: {
-          type: 'boolean',
-          description: 'Include timeline event history for each application.',
-        },
+        status: { type: 'string', enum: [...APPLICATION_STATUSES] },
+        includeEvents: { type: 'boolean' },
       },
     },
   },
   {
     name: 'lioapply_track_application',
-    description:
-      'Adds or upserts a job application to track in LioApply (manual job or promoted from sentJobId).',
+    description: 'Adds or upserts a tracked job application (manual or from sentJobId).',
     inputSchema: {
       type: 'object',
       properties: {
-        sentJobId: { type: 'number', description: 'Optional ID from sent_jobs history.' },
-        title: { type: 'string', description: 'Job title.' },
-        company: { type: 'string', description: 'Company name.' },
-        url: { type: 'string', description: 'Job posting URL.' },
-        location: { type: 'string', description: 'Location or remote modality.' },
-        status: {
-          type: 'string',
-          enum: [...APPLICATION_STATUSES],
-          description: 'Initial application status (defaults to applied).',
-        },
-        notes: { type: 'string', description: 'Optional personal notes.' },
+        sentJobId: { type: 'number' },
+        title: { type: 'string' },
+        company: { type: 'string' },
+        url: { type: 'string' },
+        location: { type: 'string' },
+        status: { type: 'string', enum: [...APPLICATION_STATUSES] },
+        notes: { type: 'string' },
       },
     },
   },
   {
     name: 'lioapply_update_application_status',
-    description: 'Updates the status, notes, or timeline summary of an existing tracked job application.',
+    description: 'Updates status, notes, or timeline summary of a tracked job application.',
     inputSchema: {
       type: 'object',
       properties: {
-        id: { type: 'number', description: 'Tracked application ID.' },
-        status: { type: 'string', enum: [...APPLICATION_STATUSES], description: 'New funnel status.' },
-        notes: { type: 'string', description: 'Updated notes.' },
-        summary: { type: 'string', description: 'Timeline note describing this update.' },
+        id: { type: 'number' },
+        status: { type: 'string', enum: [...APPLICATION_STATUSES] },
+        notes: { type: 'string' },
+        summary: { type: 'string' },
       },
       required: ['id'],
     },
@@ -203,53 +190,31 @@ export function createLioApplyMcpServer(options?: LioApplyOptions & { applicatio
           });
         }
 
-        case 'lioapply_list_applications': {
-          const status =
-            args.status !== undefined && isValidApplicationStatus(args.status)
-              ? (args.status as ApplicationStatus)
-              : undefined;
+        case 'lioapply_list_applications':
           return textResult(
             await trackingService.listApplications({
-              status,
+              status: args.status ? String(args.status) : undefined,
               includeEvents: Boolean(args.includeEvents),
             }),
           );
-        }
 
-        case 'lioapply_track_application': {
-          const status =
-            args.status !== undefined && isValidApplicationStatus(args.status)
-              ? (args.status as ApplicationStatus)
-              : undefined;
-          const created = await trackingService.trackApplication({
-            sentJobId: args.sentJobId ? Number(args.sentJobId) : undefined,
-            title: args.title ? String(args.title) : undefined,
-            company: args.company ? String(args.company) : undefined,
-            url: args.url ? String(args.url) : undefined,
-            location: args.location ? String(args.location) : undefined,
-            status,
-            notes: args.notes !== undefined ? String(args.notes) : undefined,
-            source: 'mcp',
-          });
-          return textResult(created);
-        }
+        case 'lioapply_track_application':
+          return textResult(
+            await trackingService.trackApplication({
+              ...CreateApplicationDto.validate(args),
+              source: 'mcp',
+            }),
+          );
 
         case 'lioapply_update_application_status': {
           const id = Number(args.id);
-          if (!Number.isInteger(id) || id <= 0) {
-            throw new Error('O parâmetro "id" deve ser um inteiro positivo.');
-          }
-          const status =
-            args.status !== undefined && isValidApplicationStatus(args.status)
-              ? (args.status as ApplicationStatus)
-              : undefined;
-          const updated = await trackingService.updateApplication(id, {
-            status,
-            notes: args.notes !== undefined ? String(args.notes) : undefined,
-            summary: args.summary !== undefined ? String(args.summary) : undefined,
-            source: 'mcp',
-          });
-          return textResult(updated);
+          if (!Number.isInteger(id) || id <= 0) throw new Error('O parâmetro "id" deve ser um inteiro positivo.');
+          return textResult(
+            await trackingService.updateApplication(id, {
+              ...UpdateApplicationDto.validate(args),
+              source: 'mcp',
+            }),
+          );
         }
 
         default:

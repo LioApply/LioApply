@@ -12,16 +12,26 @@ export const APPLICATION_STATUSES = [
 ] as const;
 
 export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
-
 export type ApplicationEventSource = 'manual' | 'email' | 'whatsapp' | 'mcp' | 'auto_apply';
 
-export function isValidApplicationStatus(value: unknown): value is ApplicationStatus {
-  return typeof value === 'string' && (APPLICATION_STATUSES as readonly string[]).includes(value);
-}
+export const isValidApplicationStatus = (v: unknown): v is ApplicationStatus =>
+  typeof v === 'string' && (APPLICATION_STATUSES as readonly string[]).includes(v);
+
+const parseStatus = (v: unknown): ApplicationStatus | undefined => {
+  if (v === undefined) return undefined;
+  if (!isValidApplicationStatus(v)) {
+    throw new BadRequestException(`Status inválido: "${String(v)}". Use: ${APPLICATION_STATUSES.join(', ')}.`);
+  }
+  return v;
+};
+
+const trimFields = <K extends string>(raw: Record<string, unknown>, keys: K[]): Partial<Record<K, string>> => {
+  const out: Partial<Record<K, string>> = {};
+  for (const k of keys) if (raw[k] !== undefined) out[k] = String(raw[k]).trim();
+  return out;
+};
 
 export interface ApplicationEventDto {
-  id: number;
-  applicationId: number;
   fromStatus?: ApplicationStatus | null;
   toStatus: ApplicationStatus;
   source: ApplicationEventSource;
@@ -43,7 +53,7 @@ export interface JobApplicationDto {
   appliedAt?: string | null;
   createdAt: string;
   updatedAt: string;
-  events?: ApplicationEventDto[];
+  events: ApplicationEventDto[];
 }
 
 export interface ApplicationsSummaryDto {
@@ -52,33 +62,22 @@ export interface ApplicationsSummaryDto {
   storageBackend: 'postgres' | 'json-file';
 }
 
-export interface CreateApplicationInput {
-  sentJobId?: number;
-  title?: string;
-  company?: string;
-  url?: string;
-  location?: string;
-  description?: string;
-  status?: ApplicationStatus;
-  notes?: string;
-  source?: ApplicationEventSource;
-  summary?: string;
+export interface ApplicationJsonStore {
+  nextId: number;
+  applications: JobApplicationDto[];
 }
 
-export interface UpdateApplicationInput {
-  status?: ApplicationStatus;
-  title?: string;
-  company?: string;
-  url?: string;
-  location?: string;
-  description?: string;
-  notes?: string;
+export type CreateApplicationInput = Partial<CreateApplicationDto> & {
   source?: ApplicationEventSource;
   summary?: string;
+};
+
+export type UpdateApplicationInput = Partial<UpdateApplicationDto> & {
+  source?: ApplicationEventSource;
   emailMessageId?: string;
-}
+};
 
-export class CreateApplicationDto implements CreateApplicationInput {
+export class CreateApplicationDto {
   sentJobId?: number;
   title?: string;
   company?: string;
@@ -90,41 +89,23 @@ export class CreateApplicationDto implements CreateApplicationInput {
 
   static validate(value: unknown): CreateApplicationDto {
     const raw = (value || {}) as Record<string, unknown>;
-    const dto = new CreateApplicationDto();
-
+    let sentJobId: number | undefined;
     if (raw.sentJobId !== undefined && raw.sentJobId !== null && raw.sentJobId !== '') {
-      const parsedId = Number(raw.sentJobId);
-      if (!Number.isInteger(parsedId) || parsedId <= 0) {
+      sentJobId = Number(raw.sentJobId);
+      if (!Number.isInteger(sentJobId) || sentJobId <= 0) {
         throw new BadRequestException('O campo "sentJobId" deve ser um inteiro positivo.');
       }
-      dto.sentJobId = parsedId;
     }
-
-    if (raw.title !== undefined) dto.title = String(raw.title).trim();
-    if (raw.company !== undefined) dto.company = String(raw.company).trim();
-    if (raw.url !== undefined) dto.url = String(raw.url).trim();
-    if (raw.location !== undefined) dto.location = String(raw.location).trim();
-    if (raw.description !== undefined) dto.description = String(raw.description).trim();
-    if (raw.notes !== undefined) dto.notes = String(raw.notes).trim();
-
-    if (raw.status !== undefined) {
-      if (!isValidApplicationStatus(raw.status)) {
-        throw new BadRequestException(
-          `Status inválido: "${String(raw.status)}". Use um de: ${APPLICATION_STATUSES.join(', ')}.`,
-        );
-      }
-      dto.status = raw.status;
+    const fields = trimFields(raw, ['title', 'company', 'url', 'location', 'description', 'notes']);
+    const status = parseStatus(raw.status);
+    if (!sentJobId && !fields.title) {
+      throw new BadRequestException('Informe "title" (vaga manual) ou "sentJobId" (vaga do histórico).');
     }
-
-    if (!dto.sentJobId && !dto.title) {
-      throw new BadRequestException('Informe "title" (para vaga manual) ou "sentJobId" (para vaga do histórico).');
-    }
-
-    return dto;
+    return Object.assign(new CreateApplicationDto(), fields, { sentJobId, status });
   }
 }
 
-export class UpdateApplicationDto implements UpdateApplicationInput {
+export class UpdateApplicationDto {
   status?: ApplicationStatus;
   title?: string;
   company?: string;
@@ -136,26 +117,8 @@ export class UpdateApplicationDto implements UpdateApplicationInput {
 
   static validate(value: unknown): UpdateApplicationDto {
     const raw = (value || {}) as Record<string, unknown>;
-    const dto = new UpdateApplicationDto();
-
-    if (raw.status !== undefined) {
-      if (!isValidApplicationStatus(raw.status)) {
-        throw new BadRequestException(
-          `Status inválido: "${String(raw.status)}". Use um de: ${APPLICATION_STATUSES.join(', ')}.`,
-        );
-      }
-      dto.status = raw.status;
-    }
-
-    if (raw.title !== undefined) dto.title = String(raw.title).trim();
-    if (raw.company !== undefined) dto.company = String(raw.company).trim();
-    if (raw.url !== undefined) dto.url = String(raw.url).trim();
-    if (raw.location !== undefined) dto.location = String(raw.location).trim();
-    if (raw.description !== undefined) dto.description = String(raw.description).trim();
-    if (raw.notes !== undefined) dto.notes = String(raw.notes).trim();
-    if (raw.summary !== undefined) dto.summary = String(raw.summary).trim();
-
-    return dto;
+    const fields = trimFields(raw, ['title', 'company', 'url', 'location', 'description', 'notes', 'summary']);
+    return Object.assign(new UpdateApplicationDto(), fields, { status: parseStatus(raw.status) });
   }
 }
 
