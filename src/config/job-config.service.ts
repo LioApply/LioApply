@@ -117,6 +117,11 @@ export class JobConfigService implements OnModuleInit {
           atsSites: Array.isArray(rawDork.atsSites)
             ? rawDork.atsSites.map((s) => String(s).trim()).filter(Boolean)
             : undefined,
+          fallbackBackends: Array.isArray(rawDork.fallbackBackends)
+            ? (rawDork.fallbackBackends
+                .map((b) => String(b).trim().toLowerCase())
+                .filter(Boolean) as GoogleDorkConfig['fallbackBackends'])
+            : undefined,
         }
       : undefined;
 

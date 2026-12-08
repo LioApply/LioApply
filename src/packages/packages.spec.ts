@@ -64,7 +64,7 @@ describe('LioApply Injectable Packages (@lioapply/*)', () => {
       const lio = createLioApply({
         providers: [linkedin(), glassdoor()],
         classifier: { provider: 'openrouter', apiKey: 'test-key' },
-        profile: './jobs.config.yaml',
+        profile: './jobs.config.example.yaml',
         cv: cvPlugin,
       });
 

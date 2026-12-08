@@ -20,6 +20,10 @@ search:
 
   # Configuração dedicada opcional para o provider google-dork (não afeta LinkedIn/Glassdoor/Remotar):
   # googleDork:
+  #   backend: "ddg" # auto | ddg | serpapi | brave | google-cse | searxng
+  #   fallbackBackends:
+  #     - "serpapi"
+  #   # serpApiKey: "sua_chave_serpapi" # opcional aqui ou via SERPAPI_API_KEY no .env
   #   freshness: "day" # day | week | month | any
   #   queries:
   #     - '(site:jobs.ashbyhq.com OR site:job-boards.greenhouse.io OR site:jobs.lever.co) ("Full Stack" OR "Frontend" OR "AI Engineer") ("TypeScript" OR "React" OR "Node.js") ("Brazil" OR "LATAM") -Senior -Staff -Lead'

@@ -9,6 +9,7 @@ import {
   GoogleDorkSearchResult,
   ResolvedGoogleDorkBackend,
   SearxngResultItem,
+  SerpApiOrganicResultItem,
 } from '../../interfaces/isearch/google-dork.interface';
 import { ILocationOption, IProviderConfig } from '../../interfaces/isearch/isearch.interface';
 import { ScrapedPost } from '../../interfaces/ScrapedPost/iscrapedpost.interface';
@@ -50,6 +51,28 @@ const TRACKING_PARAMS = new Set([
   'gclid',
 ]);
 
+const VALID_BACKENDS = new Set<ResolvedGoogleDorkBackend>([
+  'ddg',
+  'serpapi',
+  'searxng',
+  'brave',
+  'google-cse',
+]);
+
+function isBackendConfigured(backend: ResolvedGoogleDorkBackend, options: GoogleDorkOptions = {}): boolean {
+  if (backend === 'ddg') return true;
+  if (backend === 'serpapi') return Boolean((options.serpApiKey ?? process.env.SERPAPI_API_KEY)?.trim());
+  if (backend === 'brave') return Boolean((options.braveApiKey ?? process.env.BRAVE_SEARCH_API_KEY)?.trim());
+  if (backend === 'google-cse') {
+    return Boolean(
+      (options.googleCseApiKey ?? process.env.GOOGLE_CSE_API_KEY)?.trim() &&
+        (options.googleCseCx ?? process.env.GOOGLE_CSE_CX)?.trim(),
+    );
+  }
+  if (backend === 'searxng') return Boolean((options.searxngUrl ?? process.env.SEARXNG_URL)?.trim());
+  return false;
+}
+
 export function resolveGoogleDorkBackend(options: GoogleDorkOptions = {}): ResolvedGoogleDorkBackend {
   const configured = (
     options.backend ||
@@ -59,26 +82,44 @@ export function resolveGoogleDorkBackend(options: GoogleDorkOptions = {}): Resol
     .trim()
     .toLowerCase() as GoogleDorkBackend;
 
-  if (
-    configured === 'ddg' ||
-    configured === 'searxng' ||
-    configured === 'brave' ||
-    configured === 'google-cse'
-  ) {
+  if (configured !== 'auto' && VALID_BACKENDS.has(configured)) {
     return configured;
   }
 
-  const braveKey = options.braveApiKey ?? process.env.BRAVE_SEARCH_API_KEY;
-  if (braveKey?.trim()) return 'brave';
+  if (isBackendConfigured('brave', options)) return 'brave';
+  if (isBackendConfigured('google-cse', options)) return 'google-cse';
+  if (isBackendConfigured('searxng', options)) return 'searxng';
 
-  const cseKey = options.googleCseApiKey ?? process.env.GOOGLE_CSE_API_KEY;
-  const cseCx = options.googleCseCx ?? process.env.GOOGLE_CSE_CX;
-  if (cseKey?.trim() && cseCx?.trim()) return 'google-cse';
-
-  const searxngUrl = options.searxngUrl ?? process.env.SEARXNG_URL;
-  if (searxngUrl?.trim()) return 'searxng';
-
+  // In 'auto' mode, keep zero-cost 'ddg' as primary and let 'serpapi' act as automatic fallback when configured.
   return 'ddg';
+}
+
+export function resolveGoogleDorkBackendChain(options: GoogleDorkOptions = {}): ResolvedGoogleDorkBackend[] {
+  const primary = resolveGoogleDorkBackend(options);
+  const explicitFallbacks = options.fallbackBackends?.length
+    ? options.fallbackBackends
+    : process.env.GOOGLE_DORK_FALLBACK_BACKENDS
+      ? (csv(process.env.GOOGLE_DORK_FALLBACK_BACKENDS).map((b) => b.toLowerCase()) as ResolvedGoogleDorkBackend[])
+      : undefined;
+
+  const candidates: ResolvedGoogleDorkBackend[] = explicitFallbacks?.length
+    ? explicitFallbacks
+    : ['serpapi', 'brave', 'google-cse', 'searxng'];
+
+  const seen = new Set<ResolvedGoogleDorkBackend>([primary]);
+  const chain: ResolvedGoogleDorkBackend[] = [primary];
+
+  for (const b of candidates) {
+    if (!VALID_BACKENDS.has(b) || seen.has(b)) continue;
+    if (!isBackendConfigured(b, options)) continue;
+    seen.add(b);
+    chain.push(b);
+  }
+  return chain;
+}
+
+export function redactSearchUrl(rawUrl: string): string {
+  return rawUrl.replace(/([?&](?:api_key|key)=)[^&]+/gi, '$1***');
 }
 
 export function resolveGoogleDorkFreshness(options: GoogleDorkOptions = {}): GoogleDorkFreshness {
@@ -299,6 +340,24 @@ export function parseGoogleCsePayload(payload: unknown): GoogleDorkSearchResult[
   });
 }
 
+export function parseSerpApiPayload(payload: unknown): GoogleDorkSearchResult[] {
+  const errMsg = (payload as { error?: unknown })?.error;
+  if (errMsg) {
+    throw new Error(`SerpApi error: ${String(errMsg)}`);
+  }
+
+  const items = Array.isArray((payload as { organic_results?: unknown })?.organic_results)
+    ? ((payload as { organic_results: SerpApiOrganicResultItem[] }).organic_results)
+    : [];
+
+  return items.flatMap((item) => {
+    const title = item.title?.trim();
+    const url = item.link?.trim();
+    if (!title || !url) return [];
+    return [{ title, url, snippet: item.snippet ? collapseSpaces(item.snippet) : undefined }];
+  });
+}
+
 export function buildBackendRequest(
   backend: ResolvedGoogleDorkBackend,
   dorkQuery: string,
@@ -306,6 +365,33 @@ export function buildBackendRequest(
 ): { url: string; headers: Record<string, string> } {
   const freshness = resolveGoogleDorkFreshness(options);
   const maxResults = Math.min(20, Math.max(1, options.maxResultsPerQuery ?? DEFAULT_MAX_RESULTS));
+
+  if (backend === 'serpapi') {
+    const apiKey = (options.serpApiKey ?? process.env.SERPAPI_API_KEY ?? '').trim();
+    if (!apiKey) throw new Error('SERPAPI_API_KEY (ou serpApiKey) não configurada para backend "serpapi".');
+
+    const params = new URLSearchParams({
+      engine: 'google',
+      q: dorkQuery,
+      num: String(maxResults),
+      api_key: apiKey,
+    });
+    const tbsMap: Record<GoogleDorkFreshness, string | undefined> = {
+      day: 'qdr:d',
+      week: 'qdr:w',
+      month: 'qdr:m',
+      any: undefined,
+    };
+    if (tbsMap[freshness]) params.set('tbs', tbsMap[freshness]!);
+
+    return {
+      url: `https://serpapi.com/search.json?${params.toString()}`,
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'LioApply-JobBot/0.3',
+      },
+    };
+  }
 
   if (backend === 'brave') {
     const apiKey = (options.braveApiKey ?? process.env.BRAVE_SEARCH_API_KEY ?? '').trim();
@@ -416,6 +502,7 @@ export function buildBackendRequest(
 }
 
 function parseByBackend(backend: ResolvedGoogleDorkBackend, payload: unknown): GoogleDorkSearchResult[] {
+  if (backend === 'serpapi') return parseSerpApiPayload(payload);
   if (backend === 'brave') return parseBraveSearchPayload(payload);
   if (backend === 'google-cse') return parseGoogleCsePayload(payload);
   return parseSearxngPayload(payload);
@@ -461,7 +548,7 @@ export function createGoogleDorkProvider(
       const backend = resolveGoogleDorkBackend(options);
       const [firstQuery] = buildDorkQueries(query, location, options);
       if (!firstQuery) return '';
-      return buildBackendRequest(backend, firstQuery, options).url;
+      return redactSearchUrl(buildBackendRequest(backend, firstQuery, options).url);
     },
     selectors: {
       container: '',
@@ -472,53 +559,66 @@ export function createGoogleDorkProvider(
       baseUrl: 'https://google.com',
     },
     fetchJobs: async (query: string, location?: ILocationOption): Promise<ScrapedPost[]> => {
-      const backend = resolveGoogleDorkBackend(options);
+      const chain = resolveGoogleDorkBackendChain(options);
       const dorkQueries = buildDorkQueries(query, location, options);
       const delayMs = options.delayMs ?? DEFAULT_DELAY_MS;
       const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
       const maxResults = options.maxResultsPerQuery ?? DEFAULT_MAX_RESULTS;
       const allResults: GoogleDorkSearchResult[] = [];
+      let activeIdx = 0;
 
       for (let i = 0; i < dorkQueries.length; i++) {
-        if (i > 0 && delayMs > 0) {
-          await sleep(delayMs);
-        }
+        if (i > 0 && delayMs > 0) await sleep(delayMs);
 
-        const { url, headers } = buildBackendRequest(backend, dorkQueries[i], options);
-        try {
-          const res = await fetch(url, {
-            headers,
-            signal: AbortSignal.timeout(timeoutMs),
-          });
+        let succeeded = false;
+        while (activeIdx < chain.length) {
+          const backend = chain[activeIdx];
+          let failReason = '';
+          let hardBlock = false;
 
-          if (res.status === 429 || (backend === 'ddg' && res.status === 202)) {
-            logger.warn(
-              `Rate limit / challenge (HTTP ${res.status}) no backend "${backend}" para dork "${dorkQueries[i]}". Interrompendo lotes restantes.`,
-            );
-            break;
+          try {
+            const { url, headers } = buildBackendRequest(backend, dorkQueries[i], options);
+            const res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+
+            if (res.status === 429 || (backend === 'ddg' && res.status === 202)) {
+              failReason = `HTTP ${res.status} (rate limit/challenge)`;
+              hardBlock = true;
+            } else if (!res.ok) {
+              failReason = `HTTP ${res.status}`;
+            } else if (backend === 'ddg') {
+              const html = await res.text();
+              if (isDuckDuckGoChallengeHtml(html)) {
+                failReason = 'challenge anti-bot HTML';
+                hardBlock = true;
+              } else {
+                allResults.push(...parseDuckDuckGoHtml(html).slice(0, maxResults));
+                succeeded = true;
+              }
+            } else {
+              allResults.push(...parseByBackend(backend, await res.json()).slice(0, maxResults));
+              succeeded = true;
+            }
+          } catch (err) {
+            failReason = err instanceof Error ? err.message : String(err);
           }
 
-          if (!res.ok) {
-            logger.warn(`Backend "${backend}" retornou HTTP ${res.status} para dork "${dorkQueries[i]}".`);
+          if (succeeded) break;
+
+          const nextBackend = chain[activeIdx + 1];
+          if (nextBackend) {
+            logger.warn(
+              `⚠️ Backend "${backend}" falhou (${failReason}) na dork "${dorkQueries[i]}". Acionando fallback "${nextBackend}"...`,
+            );
+            activeIdx++;
             continue;
           }
 
-          if (backend === 'ddg') {
-            const html = await res.text();
-            if (isDuckDuckGoChallengeHtml(html)) {
-              logger.warn(
-                `Challenge anti-bot detectado no backend "ddg" para dork "${dorkQueries[i]}". Interrompendo lotes restantes (dica: configure BRAVE_SEARCH_API_KEY ou GOOGLE_CSE_API_KEY se persistir em IP de datacenter).`,
-              );
-              break;
-            }
-            allResults.push(...parseDuckDuckGoHtml(html).slice(0, maxResults));
-          } else {
-            const parsed = parseByBackend(backend, await res.json()).slice(0, maxResults);
-            allResults.push(...parsed);
+          logger.warn(`Backend "${backend}" falhou (${failReason}) para dork "${dorkQueries[i]}" sem fallbacks restantes.`);
+          if (hardBlock) {
+            // Stop remaining query batches when the final backend is rate-limited/challenged
+            return normalizeDorkResultsToPosts(allResults, location?.label);
           }
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          logger.warn(`Falha na consulta dork via "${backend}" ("${dorkQueries[i]}"): ${msg}`);
+          break;
         }
       }
 

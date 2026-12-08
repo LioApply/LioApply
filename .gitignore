@@ -59,7 +59,7 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 /context
 
 # User configuration
-# jobs.config.yaml (tracked for cloud deployment)
+jobs.config.yaml
 jobs.config.yml
 !jobs.config.example.yaml
 cv.base.yaml

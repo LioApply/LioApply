@@ -16,7 +16,10 @@ import {
   parseDuckDuckGoHtml,
   parseGoogleCsePayload,
   parseSearxngPayload,
+  parseSerpApiPayload,
+  redactSearchUrl,
   resolveGoogleDorkBackend,
+  resolveGoogleDorkBackendChain,
 } from './google-dork';
 import { createIndeedProvider, indeed, indeedProvider } from './indeed';
 import { createLinkedinProvider, linkedin, linkedinProvider } from './linkedin';
@@ -127,7 +130,10 @@ export {
   parseSearxngPayload,
   parseBraveSearchPayload,
   parseGoogleCsePayload,
+  parseSerpApiPayload,
+  redactSearchUrl,
   resolveGoogleDorkBackend,
+  resolveGoogleDorkBackendChain,
   PlaywrightService,
   LinkedinApifyService,
 };

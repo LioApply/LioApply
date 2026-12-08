@@ -85,8 +85,19 @@ jobs:
             cd "$PROJECT_DIR"
 
             echo "🔄 Atualizando código a partir de origin/main..."
+            if [ -f jobs.config.yaml ]; then
+              cp -f jobs.config.yaml /tmp/lioapply.jobs.config.yaml.bak
+            fi
             git fetch origin main
             git reset --hard origin/main
+            if [ ! -f jobs.config.yaml ]; then
+              if [ -f /tmp/lioapply.jobs.config.yaml.bak ]; then
+                mv -f /tmp/lioapply.jobs.config.yaml.bak jobs.config.yaml
+              else
+                cp jobs.config.example.yaml jobs.config.yaml
+              fi
+            fi
+            rm -f /tmp/lioapply.jobs.config.yaml.bak
             chmod +x run-bot.sh
 
             if ! command -v typst &> /dev/null && [ ! -x "$HOME/.local/bin/typst" ]; then

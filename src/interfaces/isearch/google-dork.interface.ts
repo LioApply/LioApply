@@ -1,12 +1,16 @@
-export type GoogleDorkBackend = 'auto' | 'ddg' | 'searxng' | 'brave' | 'google-cse';
+export type GoogleDorkBackend = 'auto' | 'ddg' | 'serpapi' | 'searxng' | 'brave' | 'google-cse';
 
 export type ResolvedGoogleDorkBackend = Exclude<GoogleDorkBackend, 'auto'>;
 
 export type GoogleDorkFreshness = 'day' | 'week' | 'month' | 'any';
 
 export interface GoogleDorkOptions {
-  /** Search backend to use. Defaults to 'auto' (brave/google-cse/searxng if configured, else native zero-key 'ddg'). */
+  /** Search backend to use. Defaults to 'auto' (native 'ddg' with automatic failover to configured API backends like 'serpapi'). */
   backend?: GoogleDorkBackend;
+  /** Ordered fallback backends tried when primary hits 429, anti-bot challenge, or network failure. */
+  fallbackBackends?: ResolvedGoogleDorkBackend[];
+  /** Optional SerpApi key (for real Google Search index; can be set in jobs.config.yaml or SERPAPI_API_KEY env). */
+  serpApiKey?: string;
   /** Optional base URL for an external SearXNG instance (activates 'searxng' in auto mode when set). */
   searxngUrl?: string;
   /** Optional comma-separated or list of SearXNG engines (e.g. ['duckduckgo', 'bing', 'brave']). */
@@ -55,6 +59,12 @@ export interface BraveWebResultItem {
 }
 
 export interface GoogleCseResultItem {
+  title?: string;
+  link?: string;
+  snippet?: string;
+}
+
+export interface SerpApiOrganicResultItem {
   title?: string;
   link?: string;
   snippet?: string;
