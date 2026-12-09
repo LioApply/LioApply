@@ -23,12 +23,19 @@ import {
 } from './google-dork';
 import { createIndeedProvider, indeed, indeedProvider } from './indeed';
 import { createLinkedinProvider, linkedin, linkedinProvider } from './linkedin';
+import {
+  createLinkedinPostsProvider,
+  linkedinPosts,
+  linkedinPostsProvider,
+  parseLinkedinApifyPostsPayload,
+} from './linkedin-posts';
 import { createRemotarProvider, remotar, remotarProvider } from './remotar';
 import { createRemotiveProvider, parseRemotiveJobsPayload, remotive, remotiveProvider } from './remotive';
 import { createWeworkremotelyProvider, parseRssFeedXml, rssFeed, weworkremotely, weworkremotelyProvider } from './rss';
 
 export type BuiltinProviderName =
   | 'linkedin'
+  | 'linkedin-posts'
   | 'glassdoor'
   | 'remotar'
   | 'indeed'
@@ -39,6 +46,7 @@ export type BuiltinProviderName =
 
 export const PROVIDER_REGISTRY: Record<BuiltinProviderName, IProviderConfig> = {
   linkedin: linkedinProvider,
+  'linkedin-posts': linkedinPostsProvider,
   glassdoor: glassdoorProvider,
   remotar: remotarProvider,
   indeed: indeedProvider,
@@ -96,6 +104,10 @@ export {
   linkedin,
   linkedinProvider,
   createLinkedinProvider,
+  linkedinPosts,
+  linkedinPostsProvider,
+  createLinkedinPostsProvider,
+  parseLinkedinApifyPostsPayload,
   glassdoor,
   glassdoorProvider,
   createGlassdoorProvider,

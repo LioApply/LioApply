@@ -1,6 +1,6 @@
 {
   "name": "lioapply",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "LioApply — Open-source AI job scraping, System-One semantic filtering, and on-demand ATS resume tailoring via Typst & WhatsApp",
   "author": "",
   "private": true,
@@ -13,6 +13,7 @@
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main",
     "cv": "node dist/main --cv",
+    "apply": "node dist/main --apply",
     "listen": "node dist/main --listen",
     "mcp": "node dist/main --mcp",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
@@ -81,7 +82,8 @@
       "^@lioapply/providers$": "<rootDir>/packages/providers/index.ts",
       "^@lioapply/providers/(.*)$": "<rootDir>/packages/providers/$1.ts",
       "^@lioapply/cv$": "<rootDir>/packages/cv/index.ts",
-      "^@lioapply/mcp$": "<rootDir>/packages/mcp/index.ts"
+      "^@lioapply/mcp$": "<rootDir>/packages/mcp/index.ts",
+      "^@lioapply/apply$": "<rootDir>/packages/apply/index.ts"
     },
     "transform": {
       "^.+\\.(t|j)s$": "ts-jest"

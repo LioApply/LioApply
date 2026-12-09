@@ -1,4 +1,4 @@
-import { ILocationOption, IProviderConfig } from '../../interfaces/isearch/isearch.interface';
+import { GithubIssueItem, ILocationOption, IProviderConfig } from '../../interfaces/isearch/isearch.interface';
 import { ScrapedPost } from '../../interfaces/ScrapedPost/iscrapedpost.interface';
 import { mergeProviderOverrides } from '../../utils/provider';
 import { collapseSpaces } from '../../utils/text';
@@ -10,12 +10,7 @@ const DEFAULT_BR_REPOS = [
   'qa-brasil/vagas',
 ];
 
-export interface GithubIssueItem {
-  html_url?: string;
-  title?: string;
-  body?: string | null;
-  labels?: Array<{ name?: string }>;
-}
+export type { GithubIssueItem };
 
 export function extractCompanyFromGithubTitle(rawTitle: string): { title: string; company: string } {
   const cleaned = rawTitle.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim();

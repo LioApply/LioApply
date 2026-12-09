@@ -11,3 +11,10 @@ export const nonEmpty = (val: unknown, fallback?: string): string | undefined =>
 /** Normalizes an unknown value into a list of trimmed, non-empty strings (or the fallback when not an array). */
 export const cleanList = (val: unknown, fallback: string[] = []): string[] =>
   Array.isArray(val) ? val.map((d) => String(d).trim()).filter(Boolean) : fallback;
+
+/** Lowercases and strips Unicode diacritics for accent-insensitive matching. */
+export const stripAccents = (value: string): string =>
+  value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');

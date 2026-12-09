@@ -12,10 +12,10 @@ import { ClassifierProvider } from '../../interfaces/classifier/classifier.inter
 import { StoredJobRecord } from '../../interfaces/job-history/job-history.interface';
 import { ApplicationRepository } from '../../repositories/application.repository';
 import { JobHistoryRepository } from '../../repositories/job-history.repository';
+import { DEFAULT_JOB_TITLE } from '../../utils/defaults';
 import { fetchRecentEmailsViaImap, resolveImapConfigFromEnv } from '../../utils/imap';
 import { extractJsonObject } from '../../utils/jev';
-import { DEFAULT_JOB_TITLE } from '../../utils/defaults';
-import { escapeWhatsappMarkdown } from '../../utils/text';
+import { escapeWhatsappMarkdown, stripAccents } from '../../utils/text';
 import { CLASSIFIER_PROVIDERS } from '../classifier/providers';
 import { WhatsappService } from '../whatsapp-service/whatsapp-service.service';
 import { ApplicationTrackingService } from './application-tracking.service';
@@ -44,7 +44,6 @@ const EMAIL_LLM_SYSTEM_PROMPT = [
   'Respond ONLY with JSON: {"decisions":[{"uid":number,"action":"create"|"update"|"ignore","applicationId"?:number,"sentJobId"?:number,"title"?:string,"company"?:string,"status"?:string,"summary"?:string}]}',
 ].join('\n');
 
-const stripAccents = (s: string): string => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const companyToken = (s: string): string =>
   stripAccents(s).replace(/\b(ltda|s\.?a\.?|inc|corp|llc|tecnologia|tech|group|brasil)\b/g, '').replace(/[^a-z0-9]/g, '');
 
@@ -56,17 +55,13 @@ function matchesCompany(haystackNorm: string, haystackCompact: string, company?:
 
 function inferTitleAndCompanyFromEmail(email: ParsedInboxEmail): { title: string; company: string } | null {
   const text = `${email.subject} | ${email.bodyExcerpt}`;
-  const patterns = [
-    /(?:candidatura|inscri[cç][aã]o|application|applied)\s+(?:para|to|for)\s+(?:a vaga (?:de )?)?["“]?([^"|–—\n]{3,60})["”]?\s+(?:na|no|em|at|@|-)\s+([A-ZÀ-Ú0-9][\wÀ-ÿ0-9 .&-]{1,40})/i,
-    /(?:thank(?:s| you) for applying to|recebemos sua candidatura na)\s+([A-ZÀ-Ú0-9][\wÀ-ÿ0-9 .&-]{1,40})(?:\s*[-–—|:]\s*([^|\n]{3,60}))?/i,
-  ];
-  const m1 = text.match(patterns[0]);
+  const m1 = text.match(/(?:candidatura|inscri[cç][aã]o|application|applied)\s+(?:para|to|for)\s+(?:a vaga (?:de )?)?["“]?([^"|–—\n]{3,60})["”]?\s+(?:na|no|em|at|@|-)\s+([A-ZÀ-Ú0-9][\wÀ-ÿ0-9 .&-]{1,40})/i);
   if (m1?.[1] && m1?.[2]) return { title: m1[1].trim(), company: m1[2].trim() };
-  const m2 = text.match(patterns[1]);
+  const m2 = text.match(/(?:thank(?:s| you) for applying to|recebemos sua candidatura na)\s+([A-ZÀ-Ú0-9][\wÀ-ÿ0-9 .&-]{1,40})(?:\s*[-–—|:]\s*([^|\n]{3,60}))?/i);
   if (m2?.[1]) return { company: m2[1].trim(), title: m2[2]?.trim() || DEFAULT_JOB_TITLE };
 
-  const senderName = email.from.match(/^"?([^"<@]{2,40})"?\s*</)?.[1]?.replace(/\b(recruiting|talent|careers|rh|jobs|no-?reply|team)\b/gi, '').trim();
-  return senderName ? { company: senderName, title: DEFAULT_JOB_TITLE } : null;
+  const sender = email.from.match(/^"?([^"<@]{2,40})"?\s*</)?.[1]?.replace(/\b(recruiting|talent|careers|rh|jobs|no-?reply|team)\b/gi, '').trim();
+  return sender ? { company: sender, title: DEFAULT_JOB_TITLE } : null;
 }
 
 export function isCandidateRecruitingEmail(email: ParsedInboxEmail, trackedApps: JobApplicationDto[]): boolean {
@@ -84,44 +79,29 @@ export function classifyRecruitmentEmail(
 ): EmailUpdateClassification {
   if (!isCandidateRecruitingEmail(email, trackedApps)) return { action: 'ignore' };
 
-  const combined = `${email.from} ${email.subject} ${email.bodyExcerpt}`;
-  const norm = stripAccents(combined);
+  const norm = stripAccents(`${email.from} ${email.subject} ${email.bodyExcerpt}`);
   const compact = norm.replace(/[^a-z0-9]/g, '');
-
-  const decisionText = `${email.subject}\n${email.bodyExcerpt}`;
-  const matchedRule = STATUS_RULES.find(([, , pattern]) => pattern.test(decisionText));
+  const matchedRule = STATUS_RULES.find(([, , pattern]) => pattern.test(`${email.subject}\n${email.bodyExcerpt}`));
   if (!matchedRule) return { action: 'ignore' };
-  const [status, label] = matchedRule;
+  const [newStatus, label] = matchedRule;
+  const summary = `${label}: "${email.subject}"`;
 
   const matchedApp = trackedApps.find((a) => matchesCompany(norm, compact, a.company));
   if (matchedApp) {
-    if (!ACTIVE_STATUSES.has(matchedApp.status)) return { action: 'ignore' };
-    if ((status === 'applied' && matchedApp.status !== 'saved') || status === matchedApp.status) {
+    if (!ACTIVE_STATUSES.has(matchedApp.status) || newStatus === matchedApp.status || (newStatus === 'applied' && matchedApp.status !== 'saved')) {
       return { action: 'ignore' };
     }
-    return {
-      action: 'update',
-      matchedApplicationId: matchedApp.id,
-      newStatus: status,
-      summary: `${label}: "${email.subject}"`,
-    };
+    return { action: 'update', matchedApplicationId: matchedApp.id, newStatus, summary };
   }
 
-  // Auto-discover untracked application from confirmation / interview / test / rejection email
   const matchedSent = recentSentJobs.find((j) => matchesCompany(norm, compact, j.company));
   const inferred = matchedSent
     ? { title: matchedSent.title || DEFAULT_JOB_TITLE, company: matchedSent.company || '' }
     : inferTitleAndCompanyFromEmail(email);
 
-  if (!inferred?.company) return { action: 'ignore' };
-  return {
-    action: 'create',
-    sentJobId: matchedSent?.id,
-    title: inferred.title,
-    company: inferred.company,
-    newStatus: status,
-    summary: `${label}: "${email.subject}"`,
-  };
+  return inferred?.company
+    ? { action: 'create', sentJobId: matchedSent?.id, title: inferred.title, company: inferred.company, newStatus, summary }
+    : { action: 'ignore' };
 }
 
 @Injectable()
@@ -170,28 +150,15 @@ export class EmailSyncService {
       for (const email of unseen) {
         const cls = decisions.get(email.uid);
         if (!cls || cls.action === 'ignore' || !cls.newStatus) continue;
+        const summary = cls.summary || email.subject;
 
         if (cls.action === 'update' && cls.matchedApplicationId) {
           const app = allApps.find((a) => a.id === cls.matchedApplicationId);
           if (!app || app.status === cls.newStatus) continue;
           const fromStatus = app.status;
-          await this.tracking.updateApplication(app.id, {
-            status: cls.newStatus,
-            source: 'email',
-            summary: cls.summary || email.subject,
-            emailMessageId: email.messageId,
-          });
+          await this.tracking.updateApplication(app.id, { status: cls.newStatus, source: 'email', summary, emailMessageId: email.messageId });
           app.status = cls.newStatus;
-          updatesApplied.push({
-            action: 'updated',
-            applicationId: app.id,
-            title: app.title,
-            company: app.company,
-            fromStatus,
-            toStatus: cls.newStatus,
-            summary: cls.summary || email.subject,
-            emailSubject: email.subject,
-          });
+          updatesApplied.push({ action: 'updated', applicationId: app.id, title: app.title, company: app.company, fromStatus, toStatus: cls.newStatus, summary, emailSubject: email.subject });
         } else if (cls.action === 'create' && (cls.title || cls.sentJobId)) {
           const created = await this.tracking.trackApplication({
             sentJobId: cls.sentJobId,
@@ -203,16 +170,7 @@ export class EmailSyncService {
             emailMessageId: email.messageId,
           });
           allApps.push(created);
-          updatesApplied.push({
-            action: 'created',
-            applicationId: created.id,
-            title: created.title,
-            company: created.company,
-            fromStatus: null,
-            toStatus: created.status,
-            summary: cls.summary || email.subject,
-            emailSubject: email.subject,
-          });
+          updatesApplied.push({ action: 'created', applicationId: created.id, title: created.title, company: created.company, fromStatus: null, toStatus: created.status, summary, emailSubject: email.subject });
         }
       }
 
@@ -232,16 +190,10 @@ export class EmailSyncService {
     apps: JobApplicationDto[],
     recentSent: StoredJobRecord[],
   ): Promise<Map<number, EmailUpdateClassification> | null> {
-    const providers = (this.llmProviders || []).filter(
-      (p) => p.supportsChat !== false && p.isConfigured() && p.resolveChatConfig && p.chatCompletion,
-    );
+    const providers = (this.llmProviders || [])
+      .filter((p) => p.supportsChat !== false && p.isConfigured() && p.resolveChatConfig && p.chatCompletion)
+      .sort((a, b) => (CHAT_PRIORITY.indexOf(a.id) + 1 || 99) - (CHAT_PRIORITY.indexOf(b.id) + 1 || 99));
     if (!providers.length) return null;
-
-    providers.sort((a, b) => {
-      const ia = CHAT_PRIORITY.indexOf(a.id);
-      const ib = CHAT_PRIORITY.indexOf(b.id);
-      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
-    });
 
     const userPayload = JSON.stringify({
       tracked_applications: apps.map((a) => ({ id: a.id, title: a.title, company: a.company, status: a.status })),
@@ -252,10 +204,7 @@ export class EmailSyncService {
     for (const prov of providers) {
       try {
         const raw = await prov.chatCompletion!(
-          [
-            { role: 'system', content: EMAIL_LLM_SYSTEM_PROMPT },
-            { role: 'user', content: userPayload },
-          ],
+          [{ role: 'system', content: EMAIL_LLM_SYSTEM_PROMPT }, { role: 'user', content: userPayload }],
           prov.resolveChatConfig!({}),
         );
         const parsed = extractJsonObject<{ decisions?: Array<Record<string, unknown>> }>(raw, 'JSON inválido no EmailSync LLM');
@@ -264,16 +213,14 @@ export class EmailSyncService {
         const out = new Map<number, EmailUpdateClassification>();
         for (const d of parsed.decisions) {
           const uid = Number(d.uid);
-          const action = d.action === 'create' || d.action === 'update' ? d.action : 'ignore';
-          const newStatus = isValidApplicationStatus(d.status) ? d.status : undefined;
           if (!uid) continue;
           out.set(uid, {
-            action,
+            action: d.action === 'create' || d.action === 'update' ? d.action : 'ignore',
             matchedApplicationId: d.applicationId ? Number(d.applicationId) : undefined,
             sentJobId: d.sentJobId ? Number(d.sentJobId) : undefined,
             title: d.title ? String(d.title).trim() : undefined,
             company: d.company ? String(d.company).trim() : undefined,
-            newStatus,
+            newStatus: isValidApplicationStatus(d.status) ? d.status : undefined,
             summary: d.summary ? String(d.summary).trim() : undefined,
           });
         }

@@ -1,0 +1,14 @@
+{
+  "name": "@lioapply/apply",
+  "version": "0.4.0",
+  "description": "LioApply Generic Playwright Form Inspection, Dry-Run & Supervised AutoApply Engine",
+  "main": "../../dist/packages/apply/index.js",
+  "types": "../../dist/packages/apply/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "../../dist/packages/apply/index.d.ts",
+      "default": "../../dist/packages/apply/index.js"
+    }
+  },
+  "license": "MIT"
+}

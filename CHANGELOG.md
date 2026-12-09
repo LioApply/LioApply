@@ -5,6 +5,19 @@ All notable changes to **LioApply** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-09
+
+### Added
+- **`@lioapply/apply` (#11, #29):** Generic Playwright application engine (form inspection, `cv.base.yaml` mapping, dry-run, explicit confirmation, evidence screenshot) with anti-SSRF and CAPTCHA/login/2FA abort (no bypass). Exposed via `pnpm apply`, WhatsApp `/apply`, and MCP `lioapply_prepare_application` / `lioapply_confirm_application`.
+- **`linkedin-posts` provider (#38):** Optional Apify-backed LinkedIn posts provider.
+- **Glassdoor hardening (#39):** `playwright-extra` stealth plus `JSON-LD` / `__NEXT_DATA__` fallback parsing.
+- **Offline provider contract tests (#34)** including Typst special-character PDF compilation.
+- **`google-dork` SerpApi fallback** with sticky backend failover.
+
+### Changed
+- Pre-release cleanup: ~700 fewer lines, shared `withBrowserPage` / `collectJsonLdPostings` / `stripAccents` helpers, all interfaces centralized in `src/interfaces/`, removed legacy `src/config/providers.ts`.
+- Personal `jobs.config.yaml` is no longer tracked by git.
+
 ## [0.3.0] - 2026-12-07
 
 ### Added

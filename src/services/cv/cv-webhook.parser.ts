@@ -9,11 +9,24 @@ export function parseCvCommand(messageText: string): CvCommand | null {
   return customMatch?.[1]?.trim() ? { type: 'custom', input: customMatch[1].trim() } : null;
 }
 
-/** Parses `/status`, `/help`, `/applied <id>` and `/skip <id>`. */
+/** Parses `/status`, `/help`, `/applied <id>`, `/skip <id>`, and `/apply ...`. */
 export function parseWhatsappBotCommand(messageText: string): WhatsappBotCommand | null {
   const t = messageText?.trim() || '';
   if (/^\/(?:status|resumo)$/i.test(t)) return { type: 'status' };
   if (/^\/(?:help|ajuda)$/i.test(t)) return { type: 'help' };
+
+  const applyConfirm = t.match(/^\/apply\s+(?:confirm|confirmar)\s+([a-z0-9-]+)$/i);
+  if (applyConfirm?.[1]) return { type: 'apply_confirm', planId: applyConfirm[1].toLowerCase() };
+
+  const applyCancel = t.match(/^\/apply\s+(?:cancel|cancelar)\s+([a-z0-9-]+)$/i);
+  if (applyCancel?.[1]) return { type: 'apply_cancel', planId: applyCancel[1].toLowerCase() };
+
+  const applyId = t.match(/^\/apply\s+#?(\d+)$/i);
+  if (applyId?.[1]) return { type: 'apply_dry_run', jobId: Number(applyId[1]) };
+
+  const applyUrl = t.match(/^\/apply\s+(https?:\/\/\S+)$/i);
+  if (applyUrl?.[1]) return { type: 'apply_dry_run', url: applyUrl[1].trim() };
+
   const m = t.match(/^\/(applied|aplicad[ao]|skip|ignorar|pular)\s+#?(\d+)$/i);
   if (!m) return null;
   return { type: /^a/i.test(m[1]) ? 'applied' : 'skip', jobId: Number(m[2]) };

@@ -1,19 +1,10 @@
 import * as cheerio from 'cheerio';
-import { ILocationOption, IProviderConfig } from '../../interfaces/isearch/isearch.interface';
+import { ILocationOption, IProviderConfig, RemotiveJobItem } from '../../interfaces/isearch/isearch.interface';
 import { ScrapedPost } from '../../interfaces/ScrapedPost/iscrapedpost.interface';
 import { mergeProviderOverrides } from '../../utils/provider';
 import { collapseSpaces } from '../../utils/text';
 
-export interface RemotiveJobItem {
-  id?: number;
-  url?: string;
-  title?: string;
-  company_name?: string;
-  category?: string;
-  tags?: string[];
-  candidate_required_location?: string;
-  description?: string;
-}
+export type { RemotiveJobItem };
 
 const NON_TECH_CATEGORY_RE = /\b(marketing|sales|customer service|writing|finance|legal|hr|human resources|medical)\b/i;
 

@@ -4,7 +4,10 @@ export type WhatsappBotCommand =
   | { type: 'status' }
   | { type: 'help' }
   | { type: 'applied'; jobId: number }
-  | { type: 'skip'; jobId: number };
+  | { type: 'skip'; jobId: number }
+  | { type: 'apply_dry_run'; jobId?: number; url?: string }
+  | { type: 'apply_confirm'; planId: string }
+  | { type: 'apply_cancel'; planId: string };
 
 export interface ParsedEvolutionWebhook {
   fromMe: boolean;

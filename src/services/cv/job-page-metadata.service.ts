@@ -2,6 +2,7 @@ import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import * as cheerio from 'cheerio';
 import { Browser, BrowserContext, Page } from 'playwright';
 import { applyLightweightStealth, launchChromium, DEFAULT_USER_AGENT } from '../../utils/browser';
+import { collectJsonLdPostings } from '../../utils/json-jobs';
 import type { JobPageMetadata } from '../../interfaces/cv/cv.interface';
 import { collapseSpaces } from '../../utils/text';
 
@@ -110,24 +111,19 @@ export class JobPageMetadataService implements OnModuleDestroy {
   }
 
   private extractJobPostingJsonLd($: cheerio.CheerioAPI): Partial<JobPageMetadata> | null {
-    const scripts = $('script[type="application/ld+json"]');
-    for (let i = 0; i < scripts.length; i++) {
+    const postings: Record<string, any>[] = [];
+    $('script[type="application/ld+json"]').each((_, el) => {
       try {
-        const parsed = JSON.parse($(scripts[i]).html() || '');
-        const items = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.['@graph']) ? parsed['@graph'] : [parsed];
-        const posting = items.find((item: { '@type'?: string }) => item?.['@type'] === 'JobPosting');
-        if (posting) {
-          const rawDesc = typeof posting.description === 'string' ? cheerio.load(posting.description).text() : '';
-          return {
-            title: typeof posting.title === 'string' ? posting.title.trim() : undefined,
-            company: typeof posting.hiringOrganization?.name === 'string' ? posting.hiringOrganization.name.trim() : undefined,
-            description: collapseSpaces(rawDesc),
-          };
-        }
-      } catch {
-        // ignore invalid JSON-LD blocks
-      }
-    }
-    return null;
+        collectJsonLdPostings(JSON.parse($(el).html() || ''), postings);
+      } catch {}
+    });
+    const posting = postings[0];
+    if (!posting) return null;
+    const rawDesc = typeof posting.description === 'string' ? cheerio.load(posting.description).text() : '';
+    return {
+      title: typeof posting.title === 'string' ? posting.title.trim() : undefined,
+      company: typeof posting.hiringOrganization?.name === 'string' ? posting.hiringOrganization.name.trim() : undefined,
+      description: collapseSpaces(rawDesc),
+    };
   }
 }

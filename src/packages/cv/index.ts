@@ -1,7 +1,16 @@
 import { DynamicModule, Module } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
-import { BaseCvData, CvLlmProviderType, CvOptimizationConfig, CvTailoredPatchDto, TailoredCvEvaluation, CvOptimizationResult } from '../../interfaces/cv/cv.interface';
+import {
+  BaseCvData,
+  CvEngineOptions,
+  CvLlmProviderType,
+  CvOptimizationConfig,
+  CvOptimizationResult,
+  CvTailoredPatchDto,
+  StandaloneCvOptimizationResult,
+  TailoredCvEvaluation,
+} from '../../interfaces/cv/cv.interface';
 import { createClassifierService } from '../../services/classifier/classifier.service';
 import { CvConfigService } from '../../services/cv/cv-config.service';
 import { CvLlmService } from '../../services/cv/cv-llm.service';
@@ -11,21 +20,7 @@ import { TypstTemplateService } from '../../services/cv/typst-template.service';
 import { detectJobLanguage } from '../../utils/language';
 import { buildSafePdfFileName } from '../../utils/cv';
 
-export interface CvEngineOptions {
-  baseCv?: string | BaseCvData;
-  baseCvPath?: string;
-  provider?: CvLlmProviderType;
-  apiKey?: string;
-  openRouterApiKey?: string;
-  model?: string;
-  openRouterModel?: string;
-  baseUrl?: string;
-  outputDir?: string;
-}
-
-export interface StandaloneCvOptimizationResult extends CvOptimizationResult {
-  savedFilePath?: string;
-}
+export type { CvEngineOptions, StandaloneCvOptimizationResult };
 
 /** Pure SDK Factory (`@lioapply/cv`): Standalone ATS CV optimization engine. */
 export function typstCvEngine(options?: CvEngineOptions) {

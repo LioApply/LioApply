@@ -12,6 +12,7 @@ import { LioApplyCoreModule } from '@lioapply/core';
 import { LioApplyCvModule, typstCvEngine } from '@lioapply/cv';
 import { ApplicationTrackingService } from './services/applications/application-tracking.service';
 import { EmailSyncService } from './services/applications/email-sync.service';
+import { AutoApplyService } from './services/apply/apply.service';
 import { CvOptimizationService } from './services/cv/cv-optimization.service';
 import { JobPageMetadataService } from './services/cv/job-page-metadata.service';
 
@@ -33,6 +34,7 @@ import { JobPageMetadataService } from './services/cv/job-page-metadata.service'
     ApplicationRepository,
     ApplicationTrackingService,
     EmailSyncService,
+    AutoApplyService,
     CvOptimizationService,
     JobPageMetadataService,
   ],

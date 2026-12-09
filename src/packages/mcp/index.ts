@@ -1,138 +1,123 @@
 import * as path from 'path';
 import * as readline from 'readline';
-import { LioApplyOptions, NormalizedCandidateJob, createLioApply } from '../core';
-import { typstCvEngine } from '../cv';
 import {
   APPLICATION_STATUSES,
   CreateApplicationDto,
   UpdateApplicationDto,
 } from '../../interfaces/applications/application.interface';
+import { JsonRpcRequest, JsonRpcResponse, McpToolDefinition } from '../../interfaces/mcp/mcp.interface';
 import { ApplicationRepository } from '../../repositories/application.repository';
 import { ApplicationTrackingService } from '../../services/applications/application-tracking.service';
 import { DEFAULT_JOB_TITLE } from '../../utils/defaults';
+import { createApplyEngine } from '../apply';
+import { LioApplyOptions, NormalizedCandidateJob, createLioApply } from '../core';
+import { typstCvEngine } from '../cv';
 
-export interface McpToolDefinition {
-  name: string;
-  description: string;
-  inputSchema: Record<string, unknown>;
-}
+export type { JsonRpcRequest, JsonRpcResponse, McpToolDefinition };
 
-export interface JsonRpcRequest {
-  jsonrpc: '2.0';
-  id?: string | number | null;
-  method: string;
-  params?: Record<string, any>;
-}
-
-export interface JsonRpcResponse {
-  jsonrpc: '2.0';
-  id: string | number | null;
-  result?: unknown;
-  error?: { code: number; message: string; data?: unknown };
-}
-
-const CANDIDATES_INPUT_SCHEMA = {
+const objSchema = (properties: Record<string, unknown>, required?: string[]): Record<string, unknown> => ({
   type: 'object',
-  properties: {
+  properties,
+  ...(required?.length ? { required } : {}),
+});
+
+const STATUS_PROP = { type: 'string', enum: [...APPLICATION_STATUSES] };
+const CANDIDATES_INPUT_SCHEMA = objSchema(
+  {
     candidates: {
       type: 'array',
       description: 'List of candidate jobs returned by lioapply_search_jobs.',
-      items: {
-        type: 'object',
-        properties: {
+      items: objSchema(
+        {
           title: { type: 'string' },
           company: { type: 'string' },
           text: { type: 'string' },
           location: { type: 'string' },
           url: { type: 'string' },
         },
-        required: ['title', 'text', 'url'],
-      },
+        ['title', 'text', 'url'],
+      ),
     },
   },
-  required: ['candidates'],
-};
+  ['candidates'],
+);
 
 export const LIOAPPLY_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'lioapply_search_jobs',
-    description:
-      'Scrapes job listings from selected providers (linkedin, glassdoor, remotar) and deduplicates them by normalized title and company.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        queries: { type: 'array', items: { type: 'string' }, description: 'Optional search queries override (defaults to jobs.config.yaml).' },
-        providers: { type: 'array', items: { type: 'string', enum: ['linkedin', 'glassdoor', 'remotar'] }, description: 'Optional list of providers to run.' },
-      },
-    },
+    description: 'Scrapes job listings from selected providers (linkedin, glassdoor, remotar) and deduplicates them by normalized title and company.',
+    inputSchema: objSchema({
+      queries: { type: 'array', items: { type: 'string' }, description: 'Optional search queries override (defaults to jobs.config.yaml).' },
+      providers: { type: 'array', items: { type: 'string', enum: ['linkedin', 'glassdoor', 'remotar'] }, description: 'Optional list of providers to run.' },
+    }),
   },
   {
     name: 'lioapply_get_classification_rubric',
-    description:
-      'Returns the System-One { state, questions, thresholds } Noul rubric and user profile criteria for host classification without external API calls.',
+    description: 'Returns the System-One { state, questions, thresholds } Noul rubric and user profile criteria for host classification without external API calls.',
     inputSchema: CANDIDATES_INPUT_SCHEMA,
   },
   {
     name: 'lioapply_classify_jobs',
-    description:
-      'Evaluates candidate jobs in batch using the configured System-One Multi-Provider classifier (openrouter, groq, gemini, ollama, or jev).',
+    description: 'Evaluates candidate jobs in batch using the configured System-One Multi-Provider classifier (openrouter, groq, gemini, ollama, or jev).',
     inputSchema: CANDIDATES_INPUT_SCHEMA,
   },
   {
     name: 'lioapply_optimize_cv',
-    description:
-      'Generates a tailored, ATS-optimized PDF resume from cv.base.yaml for a specific job using OpenRouter and Typst.',
-    inputSchema: {
-      type: 'object',
-      properties: {
+    description: 'Generates a tailored, ATS-optimized PDF resume from cv.base.yaml for a specific job using OpenRouter and Typst.',
+    inputSchema: objSchema(
+      {
         title: { type: 'string', description: 'Target job title.' },
         company: { type: 'string', description: 'Target company name (optional).' },
         description: { type: 'string', description: 'Full job description or requirements.' },
         outputPath: { type: 'string', description: 'Optional output file path for the generated PDF (defaults to ./result/<fileName>).' },
       },
-      required: ['title', 'description'],
-    },
+      ['title', 'description'],
+    ),
   },
   {
     name: 'lioapply_list_applications',
     description: 'Lists tracked job applications and funnel summary counts.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        status: { type: 'string', enum: [...APPLICATION_STATUSES] },
-        includeEvents: { type: 'boolean' },
-      },
-    },
+    inputSchema: objSchema({ status: STATUS_PROP, includeEvents: { type: 'boolean' } }),
   },
   {
     name: 'lioapply_track_application',
     description: 'Adds or upserts a tracked job application (manual or from sentJobId).',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        sentJobId: { type: 'number' },
-        title: { type: 'string' },
-        company: { type: 'string' },
-        url: { type: 'string' },
-        location: { type: 'string' },
-        status: { type: 'string', enum: [...APPLICATION_STATUSES] },
-        notes: { type: 'string' },
-      },
-    },
+    inputSchema: objSchema({
+      sentJobId: { type: 'number' },
+      title: { type: 'string' },
+      company: { type: 'string' },
+      url: { type: 'string' },
+      location: { type: 'string' },
+      status: STATUS_PROP,
+      notes: { type: 'string' },
+    }),
   },
   {
     name: 'lioapply_update_application_status',
     description: 'Updates status, notes, or timeline summary of a tracked job application.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        id: { type: 'number' },
-        status: { type: 'string', enum: [...APPLICATION_STATUSES] },
-        notes: { type: 'string' },
-        summary: { type: 'string' },
+    inputSchema: objSchema({ id: { type: 'number' }, status: STATUS_PROP, notes: { type: 'string' }, summary: { type: 'string' } }, ['id']),
+  },
+  {
+    name: 'lioapply_prepare_application',
+    description: 'Inspects an external job application form in dry-run mode (without submitting), mapping cv.base.yaml fields and returning a planId for explicit user confirmation.',
+    inputSchema: objSchema(
+      {
+        url: { type: 'string', description: 'Target job application URL.' },
+        customAnswers: { type: 'object', description: 'Optional key-value overrides for custom form fields.' },
       },
-      required: ['id'],
-    },
+      ['url'],
+    ),
+  },
+  {
+    name: 'lioapply_confirm_application',
+    description: 'Submits a previously prepared AutoApply dry-run plan after explicit human confirmation.',
+    inputSchema: objSchema(
+      {
+        planId: { type: 'string', description: 'Plan ID returned by lioapply_prepare_application.' },
+        customAnswers: { type: 'object', description: 'Optional additional answers for required fields.' },
+      },
+      ['planId'],
+    ),
   },
 ];
 
@@ -140,15 +125,17 @@ const textResult = (data: unknown) => ({
   content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }],
 });
 
-/** `@lioapply/mcp`: Official MCP Server over `@lioapply/core`, `@lioapply/providers`, and `@lioapply/cv`. */
+const asStringRecord = (val: unknown): Record<string, string> | undefined =>
+  val && typeof val === 'object' && !Array.isArray(val) ? (val as Record<string, string>) : undefined;
+
+/** `@lioapply/mcp`: Official MCP Server over `@lioapply/core`, `@lioapply/providers`, `@lioapply/cv`, and `@lioapply/apply`. */
 export function createLioApplyMcpServer(options?: LioApplyOptions & { applicationsFile?: string }) {
   const lio = createLioApply({
     ...options,
     cv: options?.cv || typstCvEngine({ outputDir: path.resolve(process.cwd(), 'result') }),
   });
-  const trackingService = new ApplicationTrackingService(
-    new ApplicationRepository(options?.applicationsFile),
-  );
+  const trackingService = new ApplicationTrackingService(new ApplicationRepository(options?.applicationsFile));
+  const applyEngine = createApplyEngine();
 
   return {
     lio,
@@ -168,13 +155,10 @@ export function createLioApplyMcpServer(options?: LioApplyOptions & { applicatio
               providers: Array.isArray(args.providers) ? args.providers : undefined,
             }),
           );
-
         case 'lioapply_get_classification_rubric':
           return textResult(lio.buildSystemOneClassificationState(candidates));
-
         case 'lioapply_classify_jobs':
           return textResult({ approvedJobs: await lio.classifyJobs(candidates) });
-
         case 'lioapply_optimize_cv': {
           const res = await lio.optimizeCv({
             title: String(args.title || DEFAULT_JOB_TITLE),
@@ -189,7 +173,6 @@ export function createLioApplyMcpServer(options?: LioApplyOptions & { applicatio
             evaluation: res.evaluation,
           });
         }
-
         case 'lioapply_list_applications':
           return textResult(
             await trackingService.listApplications({
@@ -197,26 +180,21 @@ export function createLioApplyMcpServer(options?: LioApplyOptions & { applicatio
               includeEvents: Boolean(args.includeEvents),
             }),
           );
-
         case 'lioapply_track_application':
-          return textResult(
-            await trackingService.trackApplication({
-              ...CreateApplicationDto.validate(args),
-              source: 'mcp',
-            }),
-          );
-
+          return textResult(await trackingService.trackApplication({ ...CreateApplicationDto.validate(args), source: 'mcp' }));
         case 'lioapply_update_application_status': {
           const id = Number(args.id);
           if (!Number.isInteger(id) || id <= 0) throw new Error('O parâmetro "id" deve ser um inteiro positivo.');
-          return textResult(
-            await trackingService.updateApplication(id, {
-              ...UpdateApplicationDto.validate(args),
-              source: 'mcp',
-            }),
-          );
+          return textResult(await trackingService.updateApplication(id, { ...UpdateApplicationDto.validate(args), source: 'mcp' }));
         }
-
+        case 'lioapply_prepare_application': {
+          const res = await applyEngine.dryRun({ url: String(args.url || ''), customAnswers: asStringRecord(args.customAnswers) });
+          return textResult({ status: res.status, message: res.message, plan: res.plan });
+        }
+        case 'lioapply_confirm_application': {
+          const res = await applyEngine.confirm(String(args.planId || ''), asStringRecord(args.customAnswers));
+          return textResult({ status: res.status, message: res.message, submittedAt: res.submittedAt, applicationId: res.applicationId });
+        }
         default:
           throw new Error(`MCP Tool desconhecida: ${name}`);
       }
@@ -229,11 +207,7 @@ export function createLioApplyMcpServer(options?: LioApplyOptions & { applicatio
       if (request.id === undefined) return null;
 
       const ok = (result: unknown): JsonRpcResponse => ({ jsonrpc: '2.0', id: request.id!, result });
-      const fail = (code: number, message: string): JsonRpcResponse => ({
-        jsonrpc: '2.0',
-        id: request.id!,
-        error: { code, message },
-      });
+      const fail = (code: number, message: string): JsonRpcResponse => ({ jsonrpc: '2.0', id: request.id!, error: { code, message } });
 
       try {
         switch (request.method) {
@@ -259,11 +233,9 @@ export function createLioApplyMcpServer(options?: LioApplyOptions & { applicatio
 
     startStdio(): Promise<void> {
       const writeRpc = process.stdout.write.bind(process.stdout);
-      console.log = (...args: unknown[]) => {
+      console.log = console.info = console.warn = (...args: unknown[]) => {
         process.stderr.write(`${args.map(String).join(' ')}\n`);
       };
-      console.info = console.log;
-      console.warn = console.log;
 
       const rl = readline.createInterface({ input: process.stdin, terminal: false });
       let queue = Promise.resolve();
@@ -272,27 +244,18 @@ export function createLioApplyMcpServer(options?: LioApplyOptions & { applicatio
         queue = queue.then(async () => {
           const trimmed = line.trim();
           if (!trimmed) return;
-          let parsed: JsonRpcRequest;
           try {
-            parsed = JSON.parse(trimmed) as JsonRpcRequest;
+            const res = await this.handleJsonRpcRequest(JSON.parse(trimmed) as JsonRpcRequest);
+            if (res) writeRpc(`${JSON.stringify(res)}\n`);
           } catch (err: any) {
-            writeRpc(
-              JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: `Parse error: ${err?.message || err}` } }) + '\n',
-            );
-            return;
+            writeRpc(`${JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: `Parse error: ${err?.message || err}` } })}\n`);
           }
-          const res = await this.handleJsonRpcRequest(parsed);
-          if (res) writeRpc(JSON.stringify(res) + '\n');
         });
       });
 
       return new Promise<void>((resolve) => {
-        rl.on('close', () => {
-          void queue.finally(resolve);
-        });
-        process.stdin.on('error', () => {
-          rl.close();
-        });
+        rl.on('close', () => void queue.finally(resolve));
+        process.stdin.on('error', () => rl.close());
       });
     },
   };

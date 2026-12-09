@@ -45,3 +45,8 @@ export interface SendMediaDocumentDTO {
   base64Pdf: string;
   caption?: string;
 }
+
+export interface ValidatableDtoClass<T = unknown> {
+  new (...args: any[]): T;
+  validate?(value: unknown): T;
+}

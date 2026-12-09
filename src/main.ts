@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { AppModule } from './app.module';
 import { createLioApplyMcpServer } from './packages/mcp';
+import { AutoApplyService } from './services/apply/apply.service';
 import { CvOptimizationService } from './services/cv/cv-optimization.service';
 import { TaskService } from './services/task-service/task-service.service';
 import { getEvolutionApiKey, getEvolutionBaseUrl } from './utils/evolution';
@@ -68,6 +69,25 @@ async function runCliCv(app: INestApplicationContext, args: string[], cvFlagInde
   logger.log(`✅ Currículo gerado com sucesso: ${localFilePath} | ${result.evaluation.summaryReason}`);
 }
 
+async function runCliApply(app: INestApplicationContext, args: string[], applyFlagIndex: number, logger: Logger) {
+  const flagArg = args[applyFlagIndex];
+  const confirm = args.includes('--confirm');
+  const rawArgs = args.filter((a, idx) => idx > applyFlagIndex && a !== '--confirm');
+  const rawTarget = (flagArg.includes('=') ? flagArg.split('=').slice(1).join('=') : rawArgs.join(' ')).trim();
+  if (!rawTarget) throw new Error('Informe o ID da vaga ou URL. Exemplo: pnpm apply 42 (ou --confirm para enviar)');
+
+  const autoApply = app.get(AutoApplyService);
+  const cleanId = rawTarget.replace(/^#/, '');
+  const isNumeric = /^\d+$/.test(cleanId);
+  const dryRes = await autoApply.prepareDryRun(isNumeric ? { sentJobId: Number(cleanId) } : { url: rawTarget });
+  logger.log(`\n${dryRes.message}`);
+
+  if (confirm && dryRes.status === 'dry_run') {
+    const subRes = await autoApply.confirmAndSubmit(dryRes.plan.planId);
+    logger.log(`\n${subRes.message}`);
+  }
+}
+
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
   const args = process.argv.slice(2);
@@ -95,6 +115,12 @@ async function bootstrap() {
     const cvFlagIndex = args.findIndex((arg) => arg === '--cv' || arg.startsWith('--cv='));
     if (cvFlagIndex !== -1) {
       await runCliCv(app, args, cvFlagIndex, logger);
+      return;
+    }
+
+    const applyFlagIndex = args.findIndex((arg) => arg === '--apply' || arg.startsWith('--apply='));
+    if (applyFlagIndex !== -1) {
+      await runCliApply(app, args, applyFlagIndex, logger);
       return;
     }
 

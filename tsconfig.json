@@ -19,7 +19,8 @@
       "@lioapply/providers": ["src/packages/providers"],
       "@lioapply/providers/*": ["src/packages/providers/*"],
       "@lioapply/cv": ["src/packages/cv"],
-      "@lioapply/mcp": ["src/packages/mcp"]
+      "@lioapply/mcp": ["src/packages/mcp"],
+      "@lioapply/apply": ["src/packages/apply"]
     },
     "incremental": true,
     "skipLibCheck": true,

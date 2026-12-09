@@ -188,6 +188,7 @@ describe('CV Optimization Pipeline Services', () => {
       process.env.WHATSAPP_NUMBER = '5579988043018';
 
       const metadataService = new JobPageMetadataService();
+      jest.spyOn(metadataService, 'fetch').mockResolvedValue({ title: '', description: '' });
       const cvOptService = new CvOptimizationService(
         mockConfigService as any,
         mockHistoryRepo as any,

@@ -143,6 +143,8 @@ describe('LioApply Injectable Packages (@lioapply/*)', () => {
         'lioapply_list_applications',
         'lioapply_track_application',
         'lioapply_update_application_status',
+        'lioapply_prepare_application',
+        'lioapply_confirm_application',
       ]);
 
       const callRes = await mcp.handleJsonRpcRequest({

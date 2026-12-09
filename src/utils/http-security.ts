@@ -8,12 +8,10 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { timingSafeEqual } from 'crypto';
+import type { ValidatableDtoClass } from '../interfaces/SendMessageDTO';
 import { getEvolutionApiKey } from './evolution';
 
-export interface ValidatableDtoClass<T = unknown> {
-  new (...args: any[]): T;
-  validate?(value: unknown): T;
-}
+export type { ValidatableDtoClass };
 
 function safeCompare(provided: string, expected: string): boolean {
   const a = Buffer.from(provided);

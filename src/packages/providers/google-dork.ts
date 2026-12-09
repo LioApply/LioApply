@@ -1,15 +1,11 @@
 import { Logger } from '@nestjs/common';
 import * as cheerio from 'cheerio';
 import {
-  BraveWebResultItem,
-  GoogleCseResultItem,
   GoogleDorkBackend,
   GoogleDorkFreshness,
   GoogleDorkOptions,
   GoogleDorkSearchResult,
   ResolvedGoogleDorkBackend,
-  SearxngResultItem,
-  SerpApiOrganicResultItem,
 } from '../../interfaces/isearch/google-dork.interface';
 import { ILocationOption, IProviderConfig } from '../../interfaces/isearch/isearch.interface';
 import { ScrapedPost } from '../../interfaces/ScrapedPost/iscrapedpost.interface';
@@ -30,130 +26,81 @@ export const DEFAULT_ATS_SITES = [
   'vagas.com.br',
 ];
 
-const DEFAULT_SEARXNG_URL = 'http://searxng:8080';
-const DEFAULT_DDG_HTML_URL = 'https://html.duckduckgo.com/html/';
-const DEFAULT_SITES_PER_BATCH = 3;
-const DEFAULT_MAX_RESULTS = 10;
-const DEFAULT_DELAY_MS = 2000;
-const DEFAULT_TIMEOUT_MS = 15000;
-
+const VALID_BACKENDS = new Set<ResolvedGoogleDorkBackend>(['ddg', 'serpapi', 'searxng', 'brave', 'google-cse']);
 const TRACKING_PARAMS = new Set([
-  'utm_source',
-  'utm_medium',
-  'utm_campaign',
-  'utm_term',
-  'utm_content',
-  'gh_src',
-  'ref',
-  'source',
-  'src',
-  'fbclid',
-  'gclid',
+  'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content',
+  'gh_src', 'ref', 'source', 'src', 'fbclid', 'gclid',
 ]);
 
-const VALID_BACKENDS = new Set<ResolvedGoogleDorkBackend>([
-  'ddg',
-  'serpapi',
-  'searxng',
-  'brave',
-  'google-cse',
-]);
+const FRESHNESS_PARAMS: Record<ResolvedGoogleDorkBackend, [string, Partial<Record<GoogleDorkFreshness, string>>]> = {
+  serpapi: ['tbs', { day: 'qdr:d', week: 'qdr:w', month: 'qdr:m' }],
+  brave: ['freshness', { day: 'pd', week: 'pw', month: 'pm' }],
+  'google-cse': ['dateRestrict', { day: 'd1', week: 'w1', month: 'm1' }],
+  searxng: ['time_range', { day: 'day', week: 'week', month: 'month' }],
+  ddg: ['df', { day: 'd', week: 'w', month: 'm' }],
+};
 
-function isBackendConfigured(backend: ResolvedGoogleDorkBackend, options: GoogleDorkOptions = {}): boolean {
-  if (backend === 'ddg') return true;
-  if (backend === 'serpapi') return Boolean((options.serpApiKey ?? process.env.SERPAPI_API_KEY)?.trim());
-  if (backend === 'brave') return Boolean((options.braveApiKey ?? process.env.BRAVE_SEARCH_API_KEY)?.trim());
-  if (backend === 'google-cse') {
-    return Boolean(
-      (options.googleCseApiKey ?? process.env.GOOGLE_CSE_API_KEY)?.trim() &&
-        (options.googleCseCx ?? process.env.GOOGLE_CSE_CX)?.trim(),
-    );
+function isBackendConfigured(b: ResolvedGoogleDorkBackend, o: GoogleDorkOptions = {}): boolean {
+  if (b === 'ddg') return true;
+  if (b === 'serpapi') return Boolean((o.serpApiKey ?? process.env.SERPAPI_API_KEY)?.trim());
+  if (b === 'brave') return Boolean((o.braveApiKey ?? process.env.BRAVE_SEARCH_API_KEY)?.trim());
+  if (b === 'google-cse') {
+    return Boolean((o.googleCseApiKey ?? process.env.GOOGLE_CSE_API_KEY)?.trim() && (o.googleCseCx ?? process.env.GOOGLE_CSE_CX)?.trim());
   }
-  if (backend === 'searxng') return Boolean((options.searxngUrl ?? process.env.SEARXNG_URL)?.trim());
-  return false;
+  return Boolean((o.searxngUrl ?? process.env.SEARXNG_URL)?.trim());
 }
 
 export function resolveGoogleDorkBackend(options: GoogleDorkOptions = {}): ResolvedGoogleDorkBackend {
-  const configured = (
-    options.backend ||
-    (process.env.GOOGLE_DORK_BACKEND as GoogleDorkBackend | undefined) ||
-    'auto'
-  )
-    .trim()
-    .toLowerCase() as GoogleDorkBackend;
-
-  if (configured !== 'auto' && VALID_BACKENDS.has(configured)) {
-    return configured;
-  }
-
-  if (isBackendConfigured('brave', options)) return 'brave';
-  if (isBackendConfigured('google-cse', options)) return 'google-cse';
-  if (isBackendConfigured('searxng', options)) return 'searxng';
-
-  // In 'auto' mode, keep zero-cost 'ddg' as primary and let 'serpapi' act as automatic fallback when configured.
+  const cfg = (options.backend || (process.env.GOOGLE_DORK_BACKEND as GoogleDorkBackend) || 'auto').trim().toLowerCase() as GoogleDorkBackend;
+  if (cfg !== 'auto' && VALID_BACKENDS.has(cfg)) return cfg;
+  for (const b of ['brave', 'google-cse', 'searxng'] as const) if (isBackendConfigured(b, options)) return b;
   return 'ddg';
 }
 
 export function resolveGoogleDorkBackendChain(options: GoogleDorkOptions = {}): ResolvedGoogleDorkBackend[] {
   const primary = resolveGoogleDorkBackend(options);
-  const explicitFallbacks = options.fallbackBackends?.length
+  const explicit = options.fallbackBackends?.length
     ? options.fallbackBackends
     : process.env.GOOGLE_DORK_FALLBACK_BACKENDS
       ? (csv(process.env.GOOGLE_DORK_FALLBACK_BACKENDS).map((b) => b.toLowerCase()) as ResolvedGoogleDorkBackend[])
       : undefined;
-
-  const candidates: ResolvedGoogleDorkBackend[] = explicitFallbacks?.length
-    ? explicitFallbacks
-    : ['serpapi', 'brave', 'google-cse', 'searxng'];
-
-  const seen = new Set<ResolvedGoogleDorkBackend>([primary]);
+  const candidates = explicit?.length ? explicit : (['serpapi', 'brave', 'google-cse', 'searxng'] as const);
   const chain: ResolvedGoogleDorkBackend[] = [primary];
-
   for (const b of candidates) {
-    if (!VALID_BACKENDS.has(b) || seen.has(b)) continue;
-    if (!isBackendConfigured(b, options)) continue;
-    seen.add(b);
-    chain.push(b);
+    if (VALID_BACKENDS.has(b) && !chain.includes(b) && isBackendConfigured(b, options)) chain.push(b);
   }
   return chain;
 }
 
-export function redactSearchUrl(rawUrl: string): string {
-  return rawUrl.replace(/([?&](?:api_key|key)=)[^&]+/gi, '$1***');
-}
+export const redactSearchUrl = (rawUrl: string): string => rawUrl.replace(/([?&](?:api_key|key)=)[^&]+/gi, '$1***');
 
 export function resolveGoogleDorkFreshness(options: GoogleDorkOptions = {}): GoogleDorkFreshness {
   const raw = (options.freshness || process.env.GOOGLE_DORK_FRESHNESS || 'day').trim().toLowerCase();
-  if (raw === 'day' || raw === 'week' || raw === 'month' || raw === 'any') return raw;
-  return 'day';
+  return raw === 'day' || raw === 'week' || raw === 'month' || raw === 'any' ? raw : 'day';
 }
 
 export function resolveAtsSites(options: GoogleDorkOptions = {}): string[] {
-  if (options.atsSites?.length) {
-    return options.atsSites.map((s) => s.trim()).filter(Boolean);
-  }
+  if (options.atsSites?.length) return options.atsSites.map((s) => s.trim()).filter(Boolean);
   const envSites = process.env.GOOGLE_DORK_SITES ? csv(process.env.GOOGLE_DORK_SITES) : [];
   return envSites.length ? envSites : DEFAULT_ATS_SITES;
 }
 
-export function buildDorkQueries(
-  rawQuery: string,
-  location?: ILocationOption,
-  options: GoogleDorkOptions = {},
-): string[] {
+export function buildDorkQueries(rawQuery: string, location?: ILocationOption, options: GoogleDorkOptions = {}): string[] {
   const query = collapseSpaces(rawQuery);
   if (!query) return [];
+  if (/\bsite:/i.test(query)) return [query];
 
-  // Preserve custom user dorks that already include explicit `site:` operators.
-  if (/\bsite:/i.test(query)) {
-    return [query];
-  }
+  const types = location?.workplaceTypes || [];
+  const label = location?.label?.replace(/\s*\([^)]*\)/g, '').trim();
+  const locClause = !location
+    ? ''
+    : (types.length === 1 && types[0] === 'remote') || !label || /^(remoto|remote)$/i.test(label)
+      ? '("remoto" OR "remote")'
+      : `"${label}"`;
 
-  const locationClause = buildLocationClause(location);
-  const baseTerms = locationClause ? `"${query}" ${locationClause}` : `"${query}"`;
-
+  const baseTerms = locClause ? `"${query}" ${locClause}` : `"${query}"`;
   const sites = resolveAtsSites(options);
-  const batchSize = Math.max(1, options.sitesPerBatch ?? DEFAULT_SITES_PER_BATCH);
+  const batchSize = Math.max(1, options.sitesPerBatch ?? 3);
   const queries: string[] = [];
 
   for (let i = 0; i < sites.length; i += batchSize) {
@@ -161,31 +108,13 @@ export function buildDorkQueries(
     const siteExpr = batch.length === 1 ? `site:${batch[0]}` : `(${batch.map((s) => `site:${s}`).join(' OR ')})`;
     queries.push(`${siteExpr} ${baseTerms}`);
   }
-
   return queries;
-}
-
-function buildLocationClause(location?: ILocationOption): string {
-  if (!location) return '';
-  const types = location.workplaceTypes || [];
-  if (types.length === 1 && types[0] === 'remote') {
-    return '("remoto" OR "remote")';
-  }
-  const label = location.label?.replace(/\s*\([^)]*\)/g, '').trim();
-  if (!label || /^(remoto|remote)$/i.test(label)) {
-    return '("remoto" OR "remote")';
-  }
-  return `"${label}"`;
 }
 
 export function canonicalizeDorkUrl(rawUrl: string): string {
   try {
     const parsed = new URL(rawUrl.trim());
-    for (const key of [...parsed.searchParams.keys()]) {
-      if (TRACKING_PARAMS.has(key.toLowerCase())) {
-        parsed.searchParams.delete(key);
-      }
-    }
+    for (const k of [...parsed.searchParams.keys()]) if (TRACKING_PARAMS.has(k.toLowerCase())) parsed.searchParams.delete(k);
     parsed.hash = '';
     return parsed.toString().replace(/\/+$/, '');
   } catch {
@@ -197,165 +126,88 @@ export function inferCompanyFromUrl(rawUrl: string): string | undefined {
   try {
     const { hostname, pathname } = new URL(rawUrl);
     const host = hostname.toLowerCase();
-    const segments = pathname.split('/').filter(Boolean);
-
-    // <company>.gupy.io/jobs/...
-    if (host.endsWith('.gupy.io')) {
-      const sub = host.slice(0, -'.gupy.io'.length);
-      if (sub && sub !== 'portal' && sub !== 'www') return formatCompanySlug(sub);
-    }
-
-    // boards.greenhouse.io/<company>/jobs/... | jobs.lever.co/<company>/... | jobs.ashbyhq.com/<company>/... | apply.workable.com/<company>/...
-    if (
-      (host.includes('greenhouse.io') ||
-        host === 'jobs.lever.co' ||
-        host === 'jobs.ashbyhq.com' ||
-        host === 'apply.workable.com') &&
-      segments[0]
-    ) {
-      return formatCompanySlug(segments[0]);
-    }
+    const slug = host.endsWith('.gupy.io')
+      ? host.slice(0, -'.gupy.io'.length)
+      : host.includes('greenhouse.io') || host === 'jobs.lever.co' || host === 'jobs.ashbyhq.com' || host === 'apply.workable.com'
+        ? pathname.split('/').filter(Boolean)[0]
+        : '';
+    if (!slug || slug === 'portal' || slug === 'www') return undefined;
+    return decodeURIComponent(slug).replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim();
   } catch {
     return undefined;
   }
-  return undefined;
 }
 
-function formatCompanySlug(slug: string): string {
-  return decodeURIComponent(slug)
-    .replace(/[-_]+/g, ' ')
-    .replace(/\b\w/g, (c) => c.toUpperCase())
-    .trim();
-}
-
-export function extractJobMetadataFromDorkResult(result: GoogleDorkSearchResult): {
-  title: string;
-  company: string;
-} {
+export function extractJobMetadataFromDorkResult(result: GoogleDorkSearchResult): { title: string; company: string } {
   const rawTitle = collapseSpaces(result.title)
     .replace(/^Job Application for\s+/i, '')
     .replace(/^Vaga(?:\s+de)?\s*[:|-]\s*/i, '')
     .trim();
 
-  // Pattern: "Backend Engineer at Acme" / "Dev Node na Acme"
   const atMatch = rawTitle.match(/^(.+?)\s+(?:at|na|no|@)\s+([^|–—-]+?)(?:\s*[|–—-].*)?$/i);
-  if (atMatch?.[1] && atMatch?.[2]) {
-    return { title: atMatch[1].trim(), company: atMatch[2].trim() };
-  }
+  if (atMatch?.[1] && atMatch?.[2]) return { title: atMatch[1].trim(), company: atMatch[2].trim() };
 
-  // Pattern: "Backend Engineer - Acme" / "Backend Engineer | Acme"
   const sepMatch = rawTitle.match(/^(.+?)\s+[|–—-]\s+([^|–—-]+)$/);
   if (sepMatch?.[1] && sepMatch?.[2]) {
-    const left = sepMatch[1].trim();
     const right = sepMatch[2].trim();
-    const genericBoard = /^(greenhouse|lever|ashby|workable|gupy|vagas\.com\.br|careers|jobs|vagas)$/i;
-    if (!genericBoard.test(right)) {
-      return { title: left, company: right };
-    }
-    return { title: left, company: inferCompanyFromUrl(result.url) || COMPANY_NOT_INFORMED };
+    const isBoard = /^(greenhouse|lever|ashby|workable|gupy|vagas\.com\.br|careers|jobs|vagas)$/i.test(right);
+    return { title: sepMatch[1].trim(), company: isBoard ? inferCompanyFromUrl(result.url) || COMPANY_NOT_INFORMED : right };
   }
-
-  return {
-    title: rawTitle || result.title.trim(),
-    company: inferCompanyFromUrl(result.url) || COMPANY_NOT_INFORMED,
-  };
+  return { title: rawTitle || result.title.trim(), company: inferCompanyFromUrl(result.url) || COMPANY_NOT_INFORMED };
 }
 
 export function decodeDuckDuckGoUrl(rawHref: string): string {
   const trimmed = rawHref.trim();
   if (!trimmed) return '';
   try {
-    const normalized = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
-    const parsed = new URL(normalized, 'https://duckduckgo.com');
-    const uddg = parsed.searchParams.get('uddg');
-    if (uddg) return uddg;
-    return parsed.toString();
+    const parsed = new URL(trimmed.startsWith('//') ? `https:${trimmed}` : trimmed, 'https://duckduckgo.com');
+    return parsed.searchParams.get('uddg') || parsed.toString();
   } catch {
     return trimmed;
   }
 }
 
-export function isDuckDuckGoChallengeHtml(html: string): boolean {
-  return (
-    /anomaly-modal/i.test(html) ||
-    /Unfortunately,\s*bots use DuckDuckGo too/i.test(html) ||
-    /challenge-form/i.test(html)
-  );
-}
+export const isDuckDuckGoChallengeHtml = (html: string): boolean =>
+  /anomaly-modal|Unfortunately,\s*bots use DuckDuckGo too|challenge-form/i.test(html);
 
 export function parseDuckDuckGoHtml(html: string): GoogleDorkSearchResult[] {
   const $ = cheerio.load(html);
   const results: GoogleDorkSearchResult[] = [];
-
   $('.result').each((_, el) => {
     const linkEl = $(el).find('a.result__a').first();
     const title = collapseSpaces(linkEl.text());
-    const href = linkEl.attr('href') || '';
-    const url = decodeDuckDuckGoUrl(href);
-    if (!title || !url || !/^https?:\/\//i.test(url)) return;
-
+    const url = decodeDuckDuckGoUrl(linkEl.attr('href') || '');
+    if (!title || !/^https?:\/\//i.test(url)) return;
     const snippet = collapseSpaces($(el).find('.result__snippet').first().text());
     results.push({ title, url, snippet: snippet || undefined });
   });
-
   return results;
 }
 
-export function parseSearxngPayload(payload: unknown): GoogleDorkSearchResult[] {
-  const items = Array.isArray((payload as { results?: unknown })?.results)
-    ? ((payload as { results: SearxngResultItem[] }).results)
-    : [];
-
-  return items.flatMap((item) => {
-    const title = item.title?.trim();
-    const url = item.url?.trim();
+function mapJsonResults(items: unknown, urlField: string, snippetField: string): GoogleDorkSearchResult[] {
+  if (!Array.isArray(items)) return [];
+  return items.flatMap((item: Record<string, unknown>) => {
+    const title = typeof item?.title === 'string' ? item.title.trim() : '';
+    const url = typeof item?.[urlField] === 'string' ? (item[urlField] as string).trim() : '';
     if (!title || !url) return [];
-    return [{ title, url, snippet: item.content ? collapseSpaces(item.content) : undefined }];
+    const rawSnippet = typeof item?.[snippetField] === 'string' ? collapseSpaces(item[snippetField] as string) : '';
+    return [{ title, url, snippet: rawSnippet || undefined }];
   });
 }
 
-export function parseBraveSearchPayload(payload: unknown): GoogleDorkSearchResult[] {
-  const items = Array.isArray((payload as { web?: { results?: unknown } })?.web?.results)
-    ? ((payload as { web: { results: BraveWebResultItem[] } }).web.results)
-    : [];
+export const parseSearxngPayload = (p: unknown): GoogleDorkSearchResult[] =>
+  mapJsonResults((p as { results?: unknown })?.results, 'url', 'content');
 
-  return items.flatMap((item) => {
-    const title = item.title?.trim();
-    const url = item.url?.trim();
-    if (!title || !url) return [];
-    return [{ title, url, snippet: item.description ? collapseSpaces(item.description) : undefined }];
-  });
-}
+export const parseBraveSearchPayload = (p: unknown): GoogleDorkSearchResult[] =>
+  mapJsonResults((p as { web?: { results?: unknown } })?.web?.results, 'url', 'description');
 
-export function parseGoogleCsePayload(payload: unknown): GoogleDorkSearchResult[] {
-  const items = Array.isArray((payload as { items?: unknown })?.items)
-    ? ((payload as { items: GoogleCseResultItem[] }).items)
-    : [];
-
-  return items.flatMap((item) => {
-    const title = item.title?.trim();
-    const url = item.link?.trim();
-    if (!title || !url) return [];
-    return [{ title, url, snippet: item.snippet ? collapseSpaces(item.snippet) : undefined }];
-  });
-}
+export const parseGoogleCsePayload = (p: unknown): GoogleDorkSearchResult[] =>
+  mapJsonResults((p as { items?: unknown })?.items, 'link', 'snippet');
 
 export function parseSerpApiPayload(payload: unknown): GoogleDorkSearchResult[] {
   const errMsg = (payload as { error?: unknown })?.error;
-  if (errMsg) {
-    throw new Error(`SerpApi error: ${String(errMsg)}`);
-  }
-
-  const items = Array.isArray((payload as { organic_results?: unknown })?.organic_results)
-    ? ((payload as { organic_results: SerpApiOrganicResultItem[] }).organic_results)
-    : [];
-
-  return items.flatMap((item) => {
-    const title = item.title?.trim();
-    const url = item.link?.trim();
-    if (!title || !url) return [];
-    return [{ title, url, snippet: item.snippet ? collapseSpaces(item.snippet) : undefined }];
-  });
+  if (errMsg) throw new Error(`SerpApi error: ${String(errMsg)}`);
+  return mapJsonResults((payload as { organic_results?: unknown })?.organic_results, 'link', 'snippet');
 }
 
 export function buildBackendRequest(
@@ -364,139 +216,48 @@ export function buildBackendRequest(
   options: GoogleDorkOptions = {},
 ): { url: string; headers: Record<string, string> } {
   const freshness = resolveGoogleDorkFreshness(options);
-  const maxResults = Math.min(20, Math.max(1, options.maxResultsPerQuery ?? DEFAULT_MAX_RESULTS));
+  const maxResults = Math.min(20, Math.max(1, options.maxResultsPerQuery ?? 10));
+  const [freshKey, freshMap] = FRESHNESS_PARAMS[backend];
+  const applyFreshness = (p: URLSearchParams) => {
+    if (freshMap[freshness]) p.set(freshKey, freshMap[freshness]!);
+    return p;
+  };
+  const jsonHeaders: Record<string, string> = { Accept: 'application/json', 'User-Agent': 'LioApply-JobBot/0.4' };
 
   if (backend === 'serpapi') {
     const apiKey = (options.serpApiKey ?? process.env.SERPAPI_API_KEY ?? '').trim();
     if (!apiKey) throw new Error('SERPAPI_API_KEY (ou serpApiKey) não configurada para backend "serpapi".');
-
-    const params = new URLSearchParams({
-      engine: 'google',
-      q: dorkQuery,
-      num: String(maxResults),
-      api_key: apiKey,
-    });
-    const tbsMap: Record<GoogleDorkFreshness, string | undefined> = {
-      day: 'qdr:d',
-      week: 'qdr:w',
-      month: 'qdr:m',
-      any: undefined,
-    };
-    if (tbsMap[freshness]) params.set('tbs', tbsMap[freshness]!);
-
-    return {
-      url: `https://serpapi.com/search.json?${params.toString()}`,
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': 'LioApply-JobBot/0.3',
-      },
-    };
+    const p = applyFreshness(new URLSearchParams({ engine: 'google', q: dorkQuery, num: String(maxResults), api_key: apiKey }));
+    return { url: `https://serpapi.com/search.json?${p}`, headers: jsonHeaders };
   }
-
   if (backend === 'brave') {
     const apiKey = (options.braveApiKey ?? process.env.BRAVE_SEARCH_API_KEY ?? '').trim();
     if (!apiKey) throw new Error('BRAVE_SEARCH_API_KEY não configurada para backend "brave".');
-
-    const params = new URLSearchParams({ q: dorkQuery, count: String(maxResults) });
-    const freshnessMap: Record<GoogleDorkFreshness, string | undefined> = {
-      day: 'pd',
-      week: 'pw',
-      month: 'pm',
-      any: undefined,
-    };
-    if (freshnessMap[freshness]) params.set('freshness', freshnessMap[freshness]!);
-
-    return {
-      url: `https://api.search.brave.com/res/v1/web/search?${params.toString()}`,
-      headers: {
-        Accept: 'application/json',
-        'X-Subscription-Token': apiKey,
-        'User-Agent': 'LioApply-JobBot/0.2',
-      },
-    };
+    const p = applyFreshness(new URLSearchParams({ q: dorkQuery, count: String(maxResults) }));
+    return { url: `https://api.search.brave.com/res/v1/web/search?${p}`, headers: { ...jsonHeaders, 'X-Subscription-Token': apiKey } };
   }
-
   if (backend === 'google-cse') {
-    const apiKey = (options.googleCseApiKey ?? process.env.GOOGLE_CSE_API_KEY ?? '').trim();
+    const key = (options.googleCseApiKey ?? process.env.GOOGLE_CSE_API_KEY ?? '').trim();
     const cx = (options.googleCseCx ?? process.env.GOOGLE_CSE_CX ?? '').trim();
-    if (!apiKey || !cx) {
-      throw new Error('GOOGLE_CSE_API_KEY e GOOGLE_CSE_CX são obrigatórias para backend "google-cse".');
-    }
-
-    const params = new URLSearchParams({
-      key: apiKey,
-      cx,
-      q: dorkQuery,
-      num: String(Math.min(10, maxResults)),
-    });
-    const dateRestrictMap: Record<GoogleDorkFreshness, string | undefined> = {
-      day: 'd1',
-      week: 'w1',
-      month: 'm1',
-      any: undefined,
-    };
-    if (dateRestrictMap[freshness]) params.set('dateRestrict', dateRestrictMap[freshness]!);
-
-    return {
-      url: `https://www.googleapis.com/customsearch/v1?${params.toString()}`,
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': 'LioApply-JobBot/0.2',
-      },
-    };
+    if (!key || !cx) throw new Error('GOOGLE_CSE_API_KEY e GOOGLE_CSE_CX são obrigatórias para backend "google-cse".');
+    const p = applyFreshness(new URLSearchParams({ key, cx, q: dorkQuery, num: String(Math.min(10, maxResults)) }));
+    return { url: `https://www.googleapis.com/customsearch/v1?${p}`, headers: jsonHeaders };
   }
-
   if (backend === 'searxng') {
-    const baseUrl = (options.searxngUrl ?? process.env.SEARXNG_URL ?? DEFAULT_SEARXNG_URL)
-      .trim()
-      .replace(/\/+$/, '');
-    const params = new URLSearchParams({
-      q: dorkQuery,
-      format: 'json',
-      categories: 'general',
-    });
-    const timeRangeMap: Record<GoogleDorkFreshness, string | undefined> = {
-      day: 'day',
-      week: 'week',
-      month: 'month',
-      any: undefined,
-    };
-    if (timeRangeMap[freshness]) params.set('time_range', timeRangeMap[freshness]!);
-
-    const engines =
-      options.searxngEngines?.length
-        ? options.searxngEngines
-        : process.env.SEARXNG_ENGINES
-          ? csv(process.env.SEARXNG_ENGINES)
-          : [];
-    if (engines.length) params.set('engines', engines.join(','));
-
-    return {
-      url: `${baseUrl}/search?${params.toString()}`,
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': 'LioApply-JobBot/0.2',
-      },
-    };
+    const base = (options.searxngUrl ?? process.env.SEARXNG_URL ?? 'http://searxng:8080').trim().replace(/\/+$/, '');
+    const p = applyFreshness(new URLSearchParams({ q: dorkQuery, format: 'json', categories: 'general' }));
+    const engines = options.searxngEngines?.length ? options.searxngEngines : process.env.SEARXNG_ENGINES ? csv(process.env.SEARXNG_ENGINES) : [];
+    if (engines.length) p.set('engines', engines.join(','));
+    return { url: `${base}/search?${p}`, headers: jsonHeaders };
   }
 
-  // Default: native zero-key DuckDuckGo HTML endpoint (no extra container, no API key)
-  const params = new URLSearchParams({ q: dorkQuery });
-  const dfMap: Record<GoogleDorkFreshness, string | undefined> = {
-    day: 'd',
-    week: 'w',
-    month: 'm',
-    any: undefined,
-  };
-  if (dfMap[freshness]) params.set('df', dfMap[freshness]!);
-
+  const p = applyFreshness(new URLSearchParams({ q: dorkQuery }));
   return {
-    url: `${DEFAULT_DDG_HTML_URL}?${params.toString()}`,
+    url: `https://html.duckduckgo.com/html/?${p}`,
     headers: {
       Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
       'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
-      'User-Agent':
-        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
     },
   };
 }
@@ -508,78 +269,52 @@ function parseByBackend(backend: ResolvedGoogleDorkBackend, payload: unknown): G
   return parseSearxngPayload(payload);
 }
 
-export function normalizeDorkResultsToPosts(
-  results: GoogleDorkSearchResult[],
-  locationLabel?: string,
-): ScrapedPost[] {
+export function normalizeDorkResultsToPosts(results: GoogleDorkSearchResult[], locationLabel?: string): ScrapedPost[] {
   const seenUrls = new Set<string>();
-  const posts: ScrapedPost[] = [];
-
-  for (const result of results) {
+  return results.flatMap((result) => {
     const url = canonicalizeDorkUrl(result.url);
-    if (!url || seenUrls.has(url)) continue;
+    if (!url || seenUrls.has(url)) return [];
     seenUrls.add(url);
-
     const { title, company } = extractJobMetadataFromDorkResult({ ...result, url });
     const snippet = result.snippet ? collapseSpaces(result.snippet).slice(0, 1200) : '';
-
-    posts.push({
+    return [{
       title,
       company,
       location: locationLabel,
       url,
       link: url,
-      text: snippet
-        ? `Vaga: ${title} | Empresa: ${company}\n${snippet}`
-        : `Vaga: ${title} | Empresa: ${company}`,
-    });
-  }
-
-  return posts;
+      text: snippet ? `Vaga: ${title} | Empresa: ${company}\n${snippet}` : `Vaga: ${title} | Empresa: ${company}`,
+    }];
+  });
 }
 
-export function createGoogleDorkProvider(
-  options: GoogleDorkOptions = {},
-  overrides?: Partial<IProviderConfig>,
-): IProviderConfig {
+export function createGoogleDorkProvider(options: GoogleDorkOptions = {}, overrides?: Partial<IProviderConfig>): IProviderConfig {
   const baseProvider: IProviderConfig = {
     name: 'google-dork',
     buildSearchUrl: (query: string, location?: ILocationOption) => {
-      const backend = resolveGoogleDorkBackend(options);
       const [firstQuery] = buildDorkQueries(query, location, options);
-      if (!firstQuery) return '';
-      return redactSearchUrl(buildBackendRequest(backend, firstQuery, options).url);
+      return firstQuery ? redactSearchUrl(buildBackendRequest(resolveGoogleDorkBackend(options), firstQuery, options).url) : '';
     },
-    selectors: {
-      container: '',
-      jobTitle: '',
-      companyName: '',
-      jobLink: '',
-      waitSelector: 'body',
-      baseUrl: 'https://google.com',
-    },
+    selectors: { container: '', jobTitle: '', companyName: '', jobLink: '', waitSelector: 'body', baseUrl: 'https://google.com' },
     fetchJobs: async (query: string, location?: ILocationOption): Promise<ScrapedPost[]> => {
       const chain = resolveGoogleDorkBackendChain(options);
       const dorkQueries = buildDorkQueries(query, location, options);
-      const delayMs = options.delayMs ?? DEFAULT_DELAY_MS;
-      const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-      const maxResults = options.maxResultsPerQuery ?? DEFAULT_MAX_RESULTS;
+      const delayMs = options.delayMs ?? 2000;
+      const timeoutMs = options.timeoutMs ?? 15000;
+      const maxResults = options.maxResultsPerQuery ?? 10;
       const allResults: GoogleDorkSearchResult[] = [];
       let activeIdx = 0;
 
       for (let i = 0; i < dorkQueries.length; i++) {
         if (i > 0 && delayMs > 0) await sleep(delayMs);
 
-        let succeeded = false;
         while (activeIdx < chain.length) {
           const backend = chain[activeIdx];
           let failReason = '';
           let hardBlock = false;
-
           try {
             const { url, headers } = buildBackendRequest(backend, dorkQueries[i], options);
             const res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
-
             if (res.status === 429 || (backend === 'ddg' && res.status === 202)) {
               failReason = `HTTP ${res.status} (rate limit/challenge)`;
               hardBlock = true;
@@ -592,43 +327,32 @@ export function createGoogleDorkProvider(
                 hardBlock = true;
               } else {
                 allResults.push(...parseDuckDuckGoHtml(html).slice(0, maxResults));
-                succeeded = true;
+                break;
               }
             } else {
               allResults.push(...parseByBackend(backend, await res.json()).slice(0, maxResults));
-              succeeded = true;
+              break;
             }
           } catch (err) {
             failReason = err instanceof Error ? err.message : String(err);
           }
 
-          if (succeeded) break;
-
           const nextBackend = chain[activeIdx + 1];
           if (nextBackend) {
-            logger.warn(
-              `⚠️ Backend "${backend}" falhou (${failReason}) na dork "${dorkQueries[i]}". Acionando fallback "${nextBackend}"...`,
-            );
+            logger.warn(`⚠️ Backend "${backend}" falhou (${failReason}) na dork "${dorkQueries[i]}". Acionando fallback "${nextBackend}"...`);
             activeIdx++;
             continue;
           }
-
           logger.warn(`Backend "${backend}" falhou (${failReason}) para dork "${dorkQueries[i]}" sem fallbacks restantes.`);
-          if (hardBlock) {
-            // Stop remaining query batches when the final backend is rate-limited/challenged
-            return normalizeDorkResultsToPosts(allResults, location?.label);
-          }
+          if (hardBlock) return normalizeDorkResultsToPosts(allResults, location?.label);
           break;
         }
       }
-
       return normalizeDorkResultsToPosts(allResults, location?.label);
     },
   };
-
   return mergeProviderOverrides(baseProvider, overrides);
 }
 
 export const googleDorkProvider: IProviderConfig = createGoogleDorkProvider();
-
 export const googleDork = createGoogleDorkProvider;

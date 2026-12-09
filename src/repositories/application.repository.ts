@@ -41,6 +41,8 @@ const APPLICATIONS_DDL = `
   CREATE TABLE IF NOT EXISTS lioapply_kv (key TEXT PRIMARY KEY, val TEXT NOT NULL);
 `;
 
+const isAppliedStatus = (status: ApplicationStatus): boolean => status !== 'saved' && status !== 'skipped';
+
 @Injectable()
 export class ApplicationRepository implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ApplicationRepository.name);
@@ -64,11 +66,9 @@ export class ApplicationRepository implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit(): Promise<void> {
     if (this.initialized) return;
+    this.initialized = true;
     const conn = (process.env.DATABASE_URL || process.env.DATABASE_CONNECTION_URI || '').trim();
-    if (!conn || this.customStorageFile) {
-      this.initialized = true;
-      return;
-    }
+    if (!conn || this.customStorageFile) return;
 
     this.pool = new Pool({ connectionString: conn, connectionTimeoutMillis: 10000, idleTimeoutMillis: 30000 });
     this.pool.on('error', (err) => this.logger.error('Erro no pool PostgreSQL (ApplicationRepository):', err));
@@ -76,13 +76,11 @@ export class ApplicationRepository implements OnModuleInit, OnModuleDestroy {
 
     try {
       await this.pool.query(APPLICATIONS_DDL);
-      this.initialized = true;
     } catch (err) {
       this.logger.warn(`⚠️ PostgreSQL indisponível (${err instanceof Error ? err.message : err}); usando JSON local.`);
       await this.pool.end().catch(() => undefined);
       this.pool = undefined;
       this.db = undefined;
-      this.initialized = true;
     }
   }
 
@@ -119,11 +117,7 @@ export class ApplicationRepository implements OnModuleInit, OnModuleDestroy {
   async findExisting(criteria: { sentJobId?: number; url?: string }): Promise<JobApplicationDto | null> {
     const cleanUrl = criteria.url?.trim();
     const all = await this.list({ includeEvents: true });
-    return (
-      all.find(
-        (a) => (criteria.sentJobId && a.sentJobId === criteria.sentJobId) || (cleanUrl && a.url === cleanUrl),
-      ) || null
-    );
+    return all.find((a) => (criteria.sentJobId && a.sentJobId === criteria.sentJobId) || (cleanUrl && a.url === cleanUrl)) || null;
   }
 
   async create(input: CreateApplicationInput & { title: string }): Promise<JobApplicationDto> {
@@ -131,7 +125,7 @@ export class ApplicationRepository implements OnModuleInit, OnModuleDestroy {
     const now = new Date();
     const nowIso = now.toISOString();
     const status: ApplicationStatus = input.status || 'applied';
-    const appliedAt = status === 'saved' || status === 'skipped' ? null : now;
+    const appliedAt = isAppliedStatus(status) ? now : null;
     const events: ApplicationEventDto[] = [
       {
         fromStatus: null,
@@ -144,25 +138,25 @@ export class ApplicationRepository implements OnModuleInit, OnModuleDestroy {
     ];
 
     if (!this.db) {
-      const store = this.readJson();
-      const created: JobApplicationDto = {
-        id: store.nextId++,
-        sentJobId: input.sentJobId ?? null,
-        title: input.title,
-        company: input.company || '',
-        url: input.url || '',
-        location: input.location ?? null,
-        description: input.description ?? null,
-        status,
-        notes: input.notes ?? null,
-        appliedAt: appliedAt ? nowIso : null,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        events,
-      };
-      store.applications.push(created);
-      this.writeJson(store);
-      return created;
+      return this.mutateJson((store) => {
+        const created: JobApplicationDto = {
+          id: store.nextId++,
+          sentJobId: input.sentJobId ?? null,
+          title: input.title,
+          company: input.company || '',
+          url: input.url || '',
+          location: input.location ?? null,
+          description: input.description ?? null,
+          status,
+          notes: input.notes ?? null,
+          appliedAt: appliedAt ? nowIso : null,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          events,
+        };
+        store.applications.push(created);
+        return created;
+      });
     }
 
     const [row] = await this.db
@@ -193,17 +187,15 @@ export class ApplicationRepository implements OnModuleInit, OnModuleDestroy {
     const nowIso = now.toISOString();
     const nextStatus = patch.status ?? existing.status;
     const statusChanged = nextStatus !== existing.status;
-    const stampApplied = !existing.appliedAt && nextStatus !== 'saved' && nextStatus !== 'skipped';
-
+    const stampApplied = !existing.appliedAt && isAppliedStatus(nextStatus);
     const events = [...(existing.events || [])];
+
     if (statusChanged || patch.summary || patch.emailMessageId) {
       events.unshift({
         fromStatus: existing.status,
         toStatus: nextStatus,
         source: patch.source || 'manual',
-        summary:
-          patch.summary ||
-          (statusChanged ? `Status alterado de "${existing.status}" para "${nextStatus}".` : 'Informações atualizadas.'),
+        summary: patch.summary || (statusChanged ? `Status alterado de "${existing.status}" para "${nextStatus}".` : 'Informações atualizadas.'),
         emailMessageId: patch.emailMessageId ?? null,
         createdAt: nowIso,
       });
@@ -211,12 +203,12 @@ export class ApplicationRepository implements OnModuleInit, OnModuleDestroy {
 
     const merged: JobApplicationDto = {
       ...existing,
-      ...(patch.title !== undefined ? { title: patch.title } : {}),
-      ...(patch.company !== undefined ? { company: patch.company } : {}),
-      ...(patch.url !== undefined ? { url: patch.url } : {}),
-      ...(patch.location !== undefined ? { location: patch.location } : {}),
-      ...(patch.description !== undefined ? { description: patch.description } : {}),
-      ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
+      title: patch.title ?? existing.title,
+      company: patch.company ?? existing.company,
+      url: patch.url ?? existing.url,
+      location: patch.location !== undefined ? patch.location : existing.location,
+      description: patch.description !== undefined ? patch.description : existing.description,
+      notes: patch.notes !== undefined ? patch.notes : existing.notes,
       status: nextStatus,
       appliedAt: stampApplied ? nowIso : existing.appliedAt ?? null,
       updatedAt: nowIso,
@@ -224,12 +216,12 @@ export class ApplicationRepository implements OnModuleInit, OnModuleDestroy {
     };
 
     if (!this.db) {
-      const store = this.readJson();
-      const idx = store.applications.findIndex((a) => a.id === id);
-      if (idx === -1) return null;
-      store.applications[idx] = merged;
-      this.writeJson(store);
-      return merged;
+      return this.mutateJson((store) => {
+        const idx = store.applications.findIndex((a) => a.id === id);
+        if (idx === -1) return null;
+        store.applications[idx] = merged;
+        return merged;
+      });
     }
 
     const [row] = await this.db
@@ -254,11 +246,11 @@ export class ApplicationRepository implements OnModuleInit, OnModuleDestroy {
   async delete(id: number): Promise<boolean> {
     await this.ready();
     if (!this.db) {
-      const store = this.readJson();
-      const filtered = store.applications.filter((a) => a.id !== id);
-      if (filtered.length === store.applications.length) return false;
-      this.writeJson({ ...store, applications: filtered });
-      return true;
+      return this.mutateJson((store) => {
+        const before = store.applications.length;
+        store.applications = store.applications.filter((a) => a.id !== id);
+        return store.applications.length !== before;
+      });
     }
     const deleted = await this.db.delete(jobApplications).where(eq(jobApplications.id, id)).returning({ id: jobApplications.id });
     return deleted.length > 0;
@@ -288,8 +280,9 @@ export class ApplicationRepository implements OnModuleInit, OnModuleDestroy {
     if (!Number.isInteger(uid) || uid <= 0) return;
     await this.ready();
     if (!this.db || !this.pool) {
-      const store = this.readJson();
-      this.writeJson({ ...store, lastEmailUid: Math.max(store.lastEmailUid || 0, uid) });
+      this.mutateJson((store) => {
+        store.lastEmailUid = Math.max(store.lastEmailUid || 0, uid);
+      });
       return;
     }
     await this.pool.query(
@@ -314,10 +307,13 @@ export class ApplicationRepository implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private writeJson(store: ApplicationJsonStore): void {
+  private mutateJson<T>(fn: (store: ApplicationJsonStore) => T): T {
+    const store = this.readJson();
+    const result = fn(store);
     const file = this.getJsonPath();
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify(store, null, 2), 'utf-8');
+    return result;
   }
 
   private mapRow(row: JobApplicationRow): JobApplicationDto {

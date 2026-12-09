@@ -139,3 +139,19 @@ export interface CvJobInput extends JobPostingInfo {
   id?: number;
   url?: string;
 }
+
+export interface CvEngineOptions {
+  baseCv?: string | BaseCvData;
+  baseCvPath?: string;
+  provider?: CvLlmProviderType;
+  apiKey?: string;
+  openRouterApiKey?: string;
+  model?: string;
+  openRouterModel?: string;
+  baseUrl?: string;
+  outputDir?: string;
+}
+
+export interface StandaloneCvOptimizationResult extends CvOptimizationResult {
+  savedFilePath?: string;
+}

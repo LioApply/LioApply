@@ -7,21 +7,11 @@ import { JobDigestFormatter } from '../../services/task-service/job-digest.forma
 import { JobDeduplicationService, normalizeScrapedPost } from '../../utils/deduplication';
 import { buildUserCriteriaState, JOB_FIT_QUESTIONS, toJobCandidateState } from '../../utils/jev';
 import { PlaywrightService, resolveProviders } from '../providers';
-import { ApprovedCandidateJobDto, ScrapeJobsParams, SearchAndClassifyOutput } from './types';
+import { ApprovedCandidateJobDto, PipelineDeps, ScrapeJobsParams, SearchAndClassifyOutput } from './types';
 import { UserProfileCriteria } from '../../interfaces/classifier/system-one.interface';
 import { NormalizedCandidateJob } from '../../interfaces/JobCandidateInput/IjobcandidateInput';
 
-export interface PipelineDeps {
-  configService: JobConfigService;
-  deduplicationService: JobDeduplicationService;
-  classifierService: ClassifierService;
-  digestFormatter: JobDigestFormatter;
-  playwrightService: PlaywrightService;
-  defaultProviders: IProviderConfig[];
-  profileOverride?: Partial<UserProfileCriteria>;
-  scraperConcurrency?: number;
-  logger?: Logger;
-}
+export type { PipelineDeps };
 
 const toApprovedJob = (
   candidate: NormalizedCandidateJob,

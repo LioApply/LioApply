@@ -5,6 +5,7 @@ import { ILocationOption, IProviderConfig, Isearch, type ScrapeTask } from '../.
 import { ScrapeExecutionStats } from '../../interfaces/health/health.interface';
 import { ScrapedPost } from '../../interfaces/ScrapedPost/iscrapedpost.interface';
 import { applyLightweightStealth, launchChromium, DEFAULT_USER_AGENT } from '../../utils/browser';
+import { extractEmbeddedJsonJobs } from '../../utils/json-jobs';
 
 @Injectable()
 export class PlaywrightService {
@@ -305,6 +306,10 @@ export class PlaywrightService {
         url,
       });
     });
+
+    if (jobs.length === 0) {
+      return extractEmbeddedJsonJobs(html, selectors.baseUrl, locationLabel);
+    }
 
     return jobs;
   }

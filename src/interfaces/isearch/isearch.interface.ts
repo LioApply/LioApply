@@ -41,3 +41,28 @@ export interface ScrapeTask {
   query: string;
   locOption: ILocationOption;
 }
+
+export interface GithubIssueItem {
+  html_url?: string;
+  title?: string;
+  body?: string | null;
+  labels?: Array<{ name?: string }>;
+}
+
+export interface RemotiveJobItem {
+  id?: number;
+  url?: string;
+  title?: string;
+  company_name?: string;
+  category?: string;
+  tags?: string[];
+  candidate_required_location?: string;
+  description?: string;
+}
+
+export interface RssFeedProviderOptions {
+  name?: string;
+  buildFeedUrl: (query: string, location?: ILocationOption) => string;
+  supportsLocation?: (location: ILocationOption) => boolean;
+  defaultCompany?: string;
+}

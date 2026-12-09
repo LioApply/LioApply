@@ -1,15 +1,10 @@
 import * as cheerio from 'cheerio';
-import { ILocationOption, IProviderConfig } from '../../interfaces/isearch/isearch.interface';
+import { ILocationOption, IProviderConfig, RssFeedProviderOptions } from '../../interfaces/isearch/isearch.interface';
 import { ScrapedPost } from '../../interfaces/ScrapedPost/iscrapedpost.interface';
 import { mergeProviderOverrides } from '../../utils/provider';
 import { collapseSpaces } from '../../utils/text';
 
-export interface RssFeedProviderOptions {
-  name?: string;
-  buildFeedUrl: (query: string, location?: ILocationOption) => string;
-  supportsLocation?: (location: ILocationOption) => boolean;
-  defaultCompany?: string;
-}
+export type { RssFeedProviderOptions };
 
 export function parseRssFeedXml(
   xml: string,

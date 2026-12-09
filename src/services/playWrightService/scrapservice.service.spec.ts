@@ -4,7 +4,7 @@ import {
   glassdoorProvider,
   linkedinProvider,
   remotarProvider,
-} from '../../config/providers';
+} from '@lioapply/providers';
 
 describe('PlaywrightService', () => {
   let service: PlaywrightService;
