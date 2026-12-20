@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **CLI Lion Mascot (`src/cli/banner.ts`):** The interactive banner renders the LioApply lion in half-block pixel art (truecolor or 256 colors), with single-color Braille under `NO_COLOR` and stacked/text-only layouts for narrow terminals (#55).
+- **Interactive Shell UI (`src/cli/ui/`, `commands.ts`, `status.ts`):** `@clack/prompts` menus, masked API key input and spinners, Tab completion and arrow-key history for slash commands, and a startup panel with provider/model, config, CV, PostgreSQL, Evolution API and daemon/cron status plus next steps.
+- **WhatsApp QR Code in the Terminal:** `/whatsapp_instance` renders a scannable QR Code instead of printing its raw payload.
+
+### Fixed
+- **Shell Exit on `/search` and `/cv <target>`:** Both commands ended the interactive shell through `process.exit`; they now return to the prompt, including when PostgreSQL is offline.
+- **`/cv` Editing an Ignored File:** `/cv` now edits `~/.lioapply/cv.yaml` (or `CV_BASE_PATH`), the file the agent reads, instead of `cv.base.yaml` in the current directory.
+- **Provider Status and Model Mismatch:** The panel shows the provider the agent uses (`~/.lioapply/config.yaml`), and `/provider` no longer keeps the previous provider's model.
+- **Piped Input:** `lioapply interactive` no longer drops piped lines and exits cleanly on EOF.
+
 ## [1.0.4] - 2026-12-19
 
 ### Added

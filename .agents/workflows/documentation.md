@@ -51,6 +51,9 @@ src/
   │     ├── whatsapp-service/      # Evolution API + command/agent webhook routing
   │     └── task-service/          # TaskService (agentic discovery + dedupe + classify + WhatsApp digest)
   ├── cli/                       # Subcommand router, NestJS runtime executor, interactive shell
+  │     ├── commands.ts           # Slash command registry (dispatch, /help and Tab completion)
+  │     ├── status.ts             # Startup status panel
+  │     └── ui/                   # Line reader, clack prompts (sole @clack/prompts importer), text sanitizing
   ├── cli.ts                     # Executable bin entrypoint (`lioapply` -> dist/cli.js)
   ├── main.ts                    # One-shot bootstrap (`node dist/main`)
   └── utils/                     # Pure framework-agnostic helpers

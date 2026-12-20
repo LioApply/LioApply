@@ -103,11 +103,13 @@ lioapply
 Ao executar `lioapply` sem argumentos, a CLI interativa prepara o ambiente (`~/.lioapply/`), oferece subir os containers opcionais e libera tanto **conversa em linguagem natural com o Lio** quanto os slash commands:
 - `/provider` — Seleciona e configura o provedor de IA (`groq`, `gemini`, `openrouter`, `ollama`)
 - `/login [url]` — Abre o navegador local visível para **Safe Login** (ex.: LinkedIn) salvando cookies apenas na sua máquina
-- `/cv` — Cria/edita seu currículo base (ou `/cv <id|url|texto>` para gerar PDF ATS)
-- `/whatsapp_instance` — Verifica e conecta sua instância do WhatsApp na Evolution API
+- `/cv` — Cria/edita seu currículo base em `~/.lioapply/cv.yaml` (ou `/cv <id|url|texto>` para gerar PDF ATS)
+- `/whatsapp_instance` — Verifica e conecta sua instância do WhatsApp na Evolution API, com QR Code no terminal
 - `/up` — Sobe os containers Docker (`postgres` + `evolution-api`)
 - `/search` — Executa o pipeline one-shot de busca e classificação de vagas
 - **Texto livre** — Converse direto com o agente (ex.: *"Quero vagas de Backend Node.js remoto"*, *"Busque vagas de React"*, *"Desativa o Glassdoor das minhas fontes"*)
+
+Use `Tab` para completar comandos e `↑`/`↓` para navegar no histórico. A CLI respeita `NO_COLOR` e funciona com entrada via pipe.
 
 ### Opção B — Clonar o Repositório (Desenvolvimento)
 

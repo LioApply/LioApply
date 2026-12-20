@@ -159,6 +159,35 @@ async function runApplyCommand(
   logger.log(`\n${res.reply}`);
 }
 
+/**
+ * Runs `search`, `cv` or `apply` and returns an exit code instead of ending the process,
+ * so the interactive shell can reuse it.
+ */
+export async function runOneShot(parsed: ParsedCliCommand): Promise<number> {
+  const logger = new Logger('Bootstrap');
+  let app: INestApplicationContext | undefined;
+  try {
+    // Without abortOnError: false, Nest kills the process when PostgreSQL is offline.
+    app = await NestFactory.createApplicationContext(AppModule, {
+      abortOnError: false,
+    });
+    if (parsed.command === 'cv') {
+      await runCvCommand(app, parsed.target, logger);
+    } else if (parsed.command === 'apply') {
+      await runApplyCommand(app, parsed.target, parsed.confirm, logger);
+    } else {
+      logger.log('🚀 Executando busca agêntica (Stagehand)...');
+      await app.get(TaskService).runAgenticSearch();
+    }
+    return 0;
+  } catch (error) {
+    logger.error('❌ Erro fatal no pipeline:', error);
+    return 1;
+  } finally {
+    await app?.close();
+  }
+}
+
 /** Executes a parsed runtime CLI command (`mcp`, `listen`, `search`, `cv`, `apply`). */
 export async function executeCliCommand(
   parsed: ParsedCliCommand,
@@ -192,23 +221,5 @@ export async function executeCliCommand(
     return;
   }
 
-  let app: INestApplicationContext | undefined;
-  let exitCode = 0;
-  try {
-    app = await NestFactory.createApplicationContext(AppModule);
-    if (parsed.command === 'cv') {
-      await runCvCommand(app, parsed.target, logger);
-    } else if (parsed.command === 'apply') {
-      await runApplyCommand(app, parsed.target, parsed.confirm, logger);
-    } else {
-      logger.log('🚀 Executando busca agêntica (Stagehand)...');
-      await app.get(TaskService).runAgenticSearch();
-    }
-  } catch (error) {
-    exitCode = 1;
-    logger.error('❌ Erro fatal no pipeline:', error);
-  } finally {
-    await app?.close();
-    process.exit(exitCode);
-  }
+  process.exit(await runOneShot(parsed));
 }

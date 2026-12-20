@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import * as net from 'node:net';
 
 /** Checks whether a TCP port is accepting connections. */
@@ -36,13 +36,69 @@ export async function isEvolutionReachable(
   }
 }
 
+/** Resolves the PostgreSQL host/port from the environment, defaulting to the bundled container. */
+export function resolvePostgresTarget(): { host: string; port: number } {
+  const raw =
+    process.env.DATABASE_URL || process.env.DATABASE_CONNECTION_URI || '';
+  try {
+    const url = new URL(raw);
+    return {
+      host: url.hostname || '127.0.0.1',
+      port: Number(url.port || 5432),
+    };
+  } catch {
+    return { host: '127.0.0.1', port: 5432 };
+  }
+}
+
+/** Detects a running `lioapply start`. A 503 still counts: it means the daemon is up without PostgreSQL. */
+export async function isDaemonRunning(
+  port: number,
+  timeoutMs = 1500,
+): Promise<boolean> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/health`, {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const body = (await res.json()) as { uptimeSeconds?: unknown } | null;
+    return typeof body?.uptimeSeconds === 'number';
+  } catch {
+    return false;
+  }
+}
+
+/** Runs a command without blocking the event loop, reporting its latest output line. */
+function runCaptured(
+  command: string,
+  args: string[],
+  onOutput?: (line: string) => void,
+): Promise<{ status: number | null; output: string; error?: Error }> {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let output = '';
+    const onData = (chunk: Buffer) => {
+      const text = chunk.toString('utf8');
+      output = (output + text).slice(-4000);
+      const last = text
+        .trim()
+        .split(/[\r\n]+/)
+        .at(-1);
+      if (last) onOutput?.(last);
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+    child.once('error', (error) => resolve({ status: null, output, error }));
+    child.once('close', (status) => resolve({ status, output }));
+  });
+}
+
 /** Starts `postgres` and `evolution-api` containers via Docker Compose. */
-export function startInfraContainers(
+export async function startInfraContainers(
   composeFile: string,
   envFile: string,
-): { ok: boolean; error?: string } {
+  onOutput?: (line: string) => void,
+): Promise<{ ok: boolean; error?: string }> {
   const args = [
-    'compose',
     '-f',
     composeFile,
     '--env-file',
@@ -52,26 +108,8 @@ export function startInfraContainers(
     'postgres',
     'evolution-api',
   ];
-  let res = spawnSync('docker', args, { stdio: 'inherit' });
-
-  if (res.error) {
-    res = spawnSync(
-      'docker-compose',
-      [
-        '-f',
-        composeFile,
-        '--env-file',
-        envFile,
-        'up',
-        '-d',
-        'postgres',
-        'evolution-api',
-      ],
-      {
-        stdio: 'inherit',
-      },
-    );
-  }
+  let res = await runCaptured('docker', ['compose', ...args], onOutput);
+  if (res.error) res = await runCaptured('docker-compose', args, onOutput);
 
   if (res.error) {
     return {
@@ -80,25 +118,43 @@ export function startInfraContainers(
     };
   }
   if (res.status !== 0) {
+    const tail = res.output
+      .trim()
+      .split(/[\r\n]+/)
+      .slice(-5)
+      .join('\n');
     return {
       ok: false,
-      error: `docker compose retornou código ${res.status ?? 1}.`,
+      error: `docker compose retornou código ${res.status ?? 1}.${tail ? `\n${tail}` : ''}`,
     };
   }
   return { ok: true };
 }
 
-/** Polls Evolution API until it responds or timeout elapses. */
-export async function waitForEvolutionReady(
-  baseUrl: string,
-  maxWaitMs = 35000,
+async function pollUntil(
+  check: () => Promise<boolean>,
+  maxWaitMs: number,
 ): Promise<boolean> {
   const deadline = Date.now() + maxWaitMs;
   while (Date.now() < deadline) {
-    if (await isEvolutionReachable(baseUrl, 1500)) return true;
+    if (await check()) return true;
     await new Promise((r) => setTimeout(r, 1500));
   }
   return false;
+}
+
+/** Polls PostgreSQL until its port accepts connections or timeout elapses. */
+export function waitForPostgresReady(maxWaitMs = 35000): Promise<boolean> {
+  const { host, port } = resolvePostgresTarget();
+  return pollUntil(() => isTcpPortOpen(host, port, 1500), maxWaitMs);
+}
+
+/** Polls Evolution API until it responds or timeout elapses. */
+export function waitForEvolutionReady(
+  baseUrl: string,
+  maxWaitMs = 35000,
+): Promise<boolean> {
+  return pollUntil(() => isEvolutionReachable(baseUrl, 1500), maxWaitMs);
 }
 
 /** Queries `/instance/connectionState/{instanceName}` on Evolution API. */
