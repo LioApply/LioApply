@@ -28,6 +28,16 @@ export const SHELL_COMMANDS: ShellCommandDefinition[] = [
     ],
   },
   {
+    name: '/import',
+    usages: [
+      {
+        usage: '/import <caminho>',
+        description:
+          'Importar arquivo (PDF/DOCX/TXT/YAML) para o agente Lio (ex.: currículo)',
+      },
+    ],
+  },
+  {
     name: '/whatsapp_instance',
     usages: [
       {

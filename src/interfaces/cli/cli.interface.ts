@@ -41,6 +41,7 @@ export interface CliBannerOptions {
 export type ShellCommandName =
   | '/provider'
   | '/cv'
+  | '/import'
   | '/whatsapp_instance'
   | '/login'
   | '/up'

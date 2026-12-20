@@ -2,7 +2,10 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { LioApplyHomeService } from '../../config/lioapply-home.service';
-import { StagehandBrowserService } from './stagehand-browser.service';
+import {
+  cleanStaleProfileLocks,
+  StagehandBrowserService,
+} from './stagehand-browser.service';
 
 describe('StagehandBrowserService', () => {
   let tmpDir: string;
@@ -97,5 +100,50 @@ describe('StagehandBrowserService', () => {
       if (prevKey === undefined) delete process.env.OPEN_ROUTER_API_KEY;
       else process.env.OPEN_ROUTER_API_KEY = prevKey;
     }
+  });
+
+  it('reuses the active session even when a different unknown sessionId is passed', async () => {
+    const mockPage = {
+      url: jest.fn().mockResolvedValue('https://example.com/jobs'),
+      goto: jest.fn().mockResolvedValue(undefined),
+      evaluate: jest.fn().mockResolvedValue('<html><title>Jobs</title></html>'),
+      title: jest.fn().mockResolvedValue('Jobs'),
+    };
+    const mockStagehand = {
+      browser: { context: { pages: jest.fn().mockResolvedValue([mockPage]) } },
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const createSpy = jest
+      .spyOn(service as any, 'createStagehandInstance')
+      .mockResolvedValue({ stagehand: mockStagehand });
+
+    const nav1 = await service.navigate('https://example.com/jobs', 'sess-1');
+    const nav2 = await service.navigate('https://example.com/jobs/2', 'sess-2');
+    expect(nav2.sessionId).toBe(nav1.sessionId);
+    expect(createSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('cleans stale SingletonLock pointing to a dead PID and detects live PID locks', () => {
+    const profileDir = path.join(tmpDir, 'profile');
+    fs.mkdirSync(profileDir, { recursive: true });
+    const lockPath = path.join(profileDir, 'SingletonLock');
+    const cookiePath = path.join(profileDir, 'SingletonCookie');
+
+    // Live PID (current process)
+    fs.symlinkSync(`host-${process.pid}`, lockPath);
+    expect(cleanStaleProfileLocks(profileDir)).toEqual({
+      inUseByLiveProcess: true,
+    });
+    expect(fs.lstatSync(lockPath).isSymbolicLink()).toBe(true);
+
+    // Dead PID
+    fs.rmSync(lockPath, { force: true });
+    fs.symlinkSync('host-999999', lockPath);
+    fs.writeFileSync(cookiePath, 'cookie');
+    expect(cleanStaleProfileLocks(profileDir)).toEqual({
+      inUseByLiveProcess: false,
+    });
+    expect(fs.existsSync(lockPath)).toBe(false);
+    expect(fs.existsSync(cookiePath)).toBe(false);
   });
 });

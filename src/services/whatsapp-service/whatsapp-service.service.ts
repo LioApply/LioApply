@@ -68,6 +68,30 @@ export class WhatsappService {
     return result;
   }
 
+  /** Downloads a WhatsApp media message as base64 via Evolution API. */
+  async getBase64FromMediaMessage(
+    instanceName: string,
+    message: Record<string, unknown>,
+  ): Promise<{ base64: string; mimetype?: string }> {
+    const endpoint = `/chat/getBase64FromMediaMessage/${encodeURIComponent(instanceName)}`;
+    this.logger.log(
+      `📥 Baixando mídia via Evolution API: ${this.getBaseUrl()}${endpoint}`,
+    );
+    const result = await this.request<{ base64?: string; mimetype?: string }>(
+      'POST',
+      endpoint,
+      'Falha ao baixar mídia na Evolution API',
+      { message, convertToMp4: false },
+    );
+    if (!result?.base64) {
+      throw new Error('Evolution API não retornou conteúdo base64 da mídia.');
+    }
+    return {
+      base64: result.base64,
+      ...(result.mimetype ? { mimetype: result.mimetype } : {}),
+    };
+  }
+
   private getBaseUrl = (): string => getEvolutionBaseUrl();
 
   private async request<T = unknown>(

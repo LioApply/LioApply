@@ -1,4 +1,9 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  extractTextFromBuffer,
+  isSupportedImportFile,
+  SUPPORTED_IMPORT_EXTENSIONS_LABEL,
+} from '../../utils/file-import';
 import { escapeWhatsappMarkdown as esc } from '../../utils/text';
 import { LioAgentService } from '../agent/lio-agent.service';
 import { ApplicationTrackingService } from '../applications/application-tracking.service';
@@ -48,6 +53,65 @@ export class WhatsappCommandService {
 
     const cmd = parseWhatsappBotCommand(webhook.text);
     if (!cmd) {
+      if (webhook.document) {
+        if (!this.agent || !this.whatsapp) {
+          return {
+            status: 'ignored',
+            reason: 'LioAgentService or WhatsappService unavailable',
+          };
+        }
+        const doc = webhook.document;
+        if (!isSupportedImportFile(doc.fileName)) {
+          await reply(
+            `⚠️ Formato não suportado para *${esc(doc.fileName)}*.\nEnvie um arquivo nos formatos: ${SUPPORTED_IMPORT_EXTENSIONS_LABEL}.`,
+          );
+          return { status: 'ignored', reason: 'Unsupported document type' };
+        }
+        try {
+          await reply(
+            `📄 Recebi *${esc(doc.fileName)}*. Lendo o conteúdo e enviando para o Lio...`,
+          );
+          const media = await this.whatsapp.getBase64FromMediaMessage(
+            instanceName,
+            doc.rawMessage,
+          );
+          const cleanBase64 = media.base64.replace(/^data:[^;]+;base64,/, '');
+          const buffer = Buffer.from(cleanBase64, 'base64');
+          const extracted = await extractTextFromBuffer(buffer, doc.fileName);
+          const truncationNote = extracted.truncated ? ' (truncado)' : '';
+          const userPrompt = [
+            doc.caption ? `Mensagem do usuário: ${doc.caption}` : '',
+            `O usuário enviou o arquivo "${extracted.fileName}" pelo WhatsApp${truncationNote}.`,
+            'Analise o conteúdo abaixo. Se for um currículo, estruture os dados reais no schema BaseCvData e peça confirmação antes de sobrescrever um cv.yaml existente.',
+            '',
+            '--- CONTEÚDO DO ARQUIVO ---',
+            extracted.text,
+            '--- FIM DO ARQUIVO ---',
+          ]
+            .filter(Boolean)
+            .join('\n');
+          const res = await this.agent.chat(
+            `wa:${number || 'default'}`,
+            userPrompt,
+          );
+          await reply(res.reply);
+          return {
+            status: 'completed',
+            command: 'document_import',
+            fileName: extracted.fileName,
+            steps: res.steps,
+          };
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          this.logger.warn(
+            `⚠️ Falha ao importar documento "${doc.fileName}": ${message}`,
+          );
+          await reply(
+            `❌ Não consegui processar *${esc(doc.fileName)}*: ${message}`,
+          );
+          return { status: 'error', command: 'document_import', message };
+        }
+      }
       if (webhook.text.trim().toLowerCase().startsWith('/cv')) {
         return this.cvService
           ? this.cvService.handleEvolutionWebhook(payload)

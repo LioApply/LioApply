@@ -237,6 +237,9 @@ export class LioApplyHomeService {
 
   updateCvYaml(cv: Record<string, unknown>): string {
     const paths = this.ensureInitialized();
+    if (fs.existsSync(paths.cvFile) && fs.statSync(paths.cvFile).size > 0) {
+      fs.copyFileSync(paths.cvFile, `${paths.cvFile}.bak`);
+    }
     this.writeYamlFile(paths.cvFile, cv);
     return paths.cvFile;
   }

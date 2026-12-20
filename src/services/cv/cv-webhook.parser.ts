@@ -63,17 +63,37 @@ export function parseEvolutionWebhook(
   >;
   const remoteJid = String(eventData?.key?.remoteJid || payload?.number || '');
 
+  const docMsg = (msg?.documentMessage ||
+    msg?.documentWithCaptionMessage?.message?.documentMessage) as
+    | Record<string, any>
+    | undefined;
+  const caption = docMsg?.caption ? String(docMsg.caption) : undefined;
+  const text = String(
+    msg?.conversation ||
+      msg?.extendedTextMessage?.text ||
+      caption ||
+      payload?.text ||
+      '',
+  );
+
+  const document = docMsg
+    ? {
+        fileName: String(
+          docMsg.fileName || docMsg.title || 'documento.pdf',
+        ).trim(),
+        ...(docMsg.mimetype ? { mimetype: String(docMsg.mimetype) } : {}),
+        ...(caption ? { caption } : {}),
+        rawMessage: eventData,
+      }
+    : undefined;
+
   return {
     fromMe: eventData?.key?.fromMe === true,
-    text: String(
-      msg?.conversation ||
-        msg?.extendedTextMessage?.text ||
-        payload?.text ||
-        '',
-    ),
+    text,
     senderNumber: remoteJid.endsWith('@s.whatsapp.net')
       ? remoteJid.split('@')[0]?.replace(/\D/g, '') || undefined
       : undefined,
     instance: payload?.instance ? String(payload.instance) : undefined,
+    ...(document ? { document } : {}),
   };
 }

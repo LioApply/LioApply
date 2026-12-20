@@ -10,6 +10,7 @@ import {
   UpdateApplicationDto,
 } from '../../interfaces/applications/application.interface';
 import { ApplicationRepository } from '../../repositories/application.repository';
+import { extractTextFromFile } from '../../utils/file-import';
 import { ApplicationTrackingService } from '../applications/application-tracking.service';
 import { StagehandBrowserService } from '../browser/stagehand-browser.service';
 import { CvOptimizationService } from '../cv/cv-optimization.service';
@@ -251,6 +252,7 @@ export class LioAgentService {
         ? 'ONBOARDING PENDENTE: Pergunte de forma objetiva quais cargos/stack/modalidade o usuário busca e peça seu currículo atual para estruturar e salvar via config_update (com onboarded: true) e cv_update. Ofereça também browser_safe_login se quiser logar no LinkedIn localmente.'
         : 'Use config_update/cv_update sempre que o usuário pedir para alterar preferências, sites ou currículo.',
       'NUNCA tente contornar CAPTCHA, 2FA ou login bloqueado. Para links de vagas, use browser_navigate + browser_extract antes de chamar optimize_cv.',
+      'Quando o usuário enviar um arquivo (via /import, @arquivo, read_local_file ou documento no WhatsApp), extraia fielmente os dados reais e métricas para o schema BaseCvData (name, headline, contact, summary, experience, projects, education, languages, technologies) sem inventar fatos. Se cvConfigurado=true, apresente um resumo curto e peça confirmação antes de sobrescrever via cv_update; sugira também atualizar profile/onboarded: true via config_update.',
       'Você pode ativar, pausar ou alterar o cron da busca agêntica automática (ex.: "0 9,18 * * *") e notificações no WhatsApp via config_update (campo schedule). O daemon recarrega o agendamento em tempo real.',
     ].join('\n');
   }
@@ -300,6 +302,26 @@ export class LioAgentService {
       execute: async (args) => ({
         savedTo: this.homeService.updateCvYaml(args.cv || {}),
       }),
+    });
+
+    this.registerTool({
+      name: 'read_local_file',
+      description:
+        'Lê e extrai texto de um arquivo local suportado (.pdf, .docx, .txt, .md, .yaml, .yml, .json), útil para importar currículos.',
+      parameters: {
+        type: 'object',
+        properties: { path: { type: 'string' } },
+        required: ['path'],
+      },
+      execute: async (args) => {
+        const extracted = await extractTextFromFile(String(args.path || ''));
+        return {
+          fileName: extracted.fileName,
+          ext: extracted.ext,
+          text: extracted.text,
+          truncated: extracted.truncated,
+        };
+      },
     });
 
     this.registerTool({

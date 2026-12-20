@@ -10,6 +10,11 @@ import {
 import type { LioAgentService } from '../services/agent/lio-agent.service';
 import type { StagehandBrowserService } from '../services/browser/stagehand-browser.service';
 import { BUILTIN_PROVIDER_PRESETS } from '../services/classifier/providers';
+import {
+  extractInlineFilePaths,
+  extractTextFromFile,
+  SUPPORTED_IMPORT_EXTENSIONS_LABEL,
+} from '../utils/file-import';
 import { renderCliBanner } from './banner';
 import {
   completeShellCommand,
@@ -375,10 +380,66 @@ async function handleLoginCommand(
   print(`🔐 ${sanitizeTerminalText(res.message)}`);
 }
 
+async function handleImportCommand(
+  ctx: ShellContext,
+  rawPath: string,
+): Promise<void> {
+  const target =
+    rawPath ||
+    (await ctx.prompts.text(
+      `Caminho do arquivo (${SUPPORTED_IMPORT_EXTENSIONS_LABEL})`,
+    ));
+  if (!target) {
+    print('Operação cancelada.');
+    return;
+  }
+
+  const extracted = await ctx.prompts.withSpinner('📄 Lendo arquivo...', () =>
+    extractTextFromFile(target, ctx.cwd),
+  );
+  const agent = await getAgent(ctx);
+  const truncationNote = extracted.truncated
+    ? ' (conteúdo truncado no limite de segurança)'
+    : '';
+  const prompt = [
+    `O usuário importou o arquivo "${extracted.fileName}"${truncationNote}.`,
+    'Analise o conteúdo abaixo. Se for um currículo, estruture os dados reais no schema BaseCvData (preservando métricas e fatos, sem inventar nada).',
+    'Se já existir um cv.yaml configurado, mostre um resumo curto e peça confirmação antes de chamar cv_update; sugira também atualizar o perfil e onboarded: true via config_update.',
+    '',
+    '--- CONTEÚDO DO ARQUIVO ---',
+    extracted.text,
+    '--- FIM DO ARQUIVO ---',
+  ].join('\n');
+
+  const res = await ctx.prompts.withSpinner(
+    `🦁 Lio está analisando "${extracted.fileName}"...`,
+    () => agent.chat('cli', prompt),
+  );
+  print(`\n🤖 Lio: ${sanitizeTerminalText(res.reply)}\n`);
+}
+
 async function handleChat(ctx: ShellContext, message: string): Promise<void> {
+  const inlinePaths = extractInlineFilePaths(message, ctx.cwd);
+  let prompt = message;
+
+  if (inlinePaths.length) {
+    const attachments: string[] = [];
+    for (const filePath of inlinePaths) {
+      const extracted = await ctx.prompts.withSpinner(
+        `📄 Lendo ${path.basename(filePath)}...`,
+        () => extractTextFromFile(filePath, ctx.cwd),
+      );
+      const truncationNote = extracted.truncated ? ' (truncado)' : '';
+      attachments.push(
+        `--- ARQUIVO ANEXADO: ${extracted.fileName}${truncationNote} ---\n${extracted.text}\n--- FIM DE ${extracted.fileName} ---`,
+      );
+    }
+    prompt = `${message}\n\n${attachments.join('\n\n')}`;
+  }
+
   const agent = await getAgent(ctx);
   const res = await ctx.prompts.withSpinner('🦁 Lio está pensando...', () =>
-    agent.chat('cli', message),
+    agent.chat('cli', prompt),
   );
   print(`\n🤖 Lio: ${sanitizeTerminalText(res.reply)}\n`);
 }
@@ -422,6 +483,7 @@ const HANDLERS: Record<
 > = {
   '/provider': handleProviderCommand,
   '/cv': handleCvCommand,
+  '/import': handleImportCommand,
   '/whatsapp_instance': handleWhatsappInstanceCommand,
   '/login': handleLoginCommand,
   '/up': handleUpCommand,

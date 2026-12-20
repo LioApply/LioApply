@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { LioApplyHomeService } from '../../config/lioapply-home.service';
 import {
@@ -17,6 +18,57 @@ interface ManagedSession {
   stagehand: any;
   headless: boolean;
   lastUsedAt: number;
+  tempProfileDir?: string;
+}
+
+const SINGLETON_LOCK_FILES = [
+  'SingletonLock',
+  'SingletonSocket',
+  'SingletonCookie',
+] as const;
+
+const PROFILE_IN_USE_RE =
+  /exit code 21|code 21|profile.*in use|ProcessSingleton/i;
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code !== 'ESRCH';
+  }
+}
+
+/**
+ * Checks Chrome's `SingletonLock` symlink (`<host>-<pid>`).
+ * Removes stale locks left by crashed processes; reports live ownership otherwise.
+ */
+export function cleanStaleProfileLocks(profileDir: string): {
+  inUseByLiveProcess: boolean;
+} {
+  const lockPath = path.join(profileDir, 'SingletonLock');
+  let target: string | null = null;
+  try {
+    if (fs.lstatSync(lockPath).isSymbolicLink()) {
+      target = fs.readlinkSync(lockPath);
+    }
+  } catch {
+    // No lock symlink present
+  }
+
+  if (target) {
+    const pidMatch = target.match(/-(\d+)$/);
+    const pid = pidMatch ? Number(pidMatch[1]) : 0;
+    if (pid > 0 && isProcessAlive(pid)) {
+      return { inUseByLiveProcess: true };
+    }
+  }
+
+  for (const lockFile of SINGLETON_LOCK_FILES) {
+    fs.rmSync(path.join(profileDir, lockFile), { force: true });
+  }
+  return { inUseByLiveProcess: false };
 }
 
 const SESSION_TTL_MS = 10 * 60 * 1000;
@@ -348,6 +400,9 @@ export class StagehandBrowserService implements OnModuleDestroy {
         `Erro ao fechar Stagehand (${targetId}): ${err instanceof Error ? err.message : String(err)}`,
       );
     });
+    if (session.tempProfileDir) {
+      fs.rmSync(session.tempProfileDir, { recursive: true, force: true });
+    }
     return { closed: true };
   }
 
@@ -366,18 +421,51 @@ export class StagehandBrowserService implements OnModuleDestroy {
     const headless = overrides?.headless ?? cfg.browser.headless ?? true;
     const userDataDir = cfg.browser.userDataDir || paths.browserProfileDir;
 
-    return Stagehand.create({
-      browser: await localBrowser.launch({
-        headless,
-        userDataDir,
-        locale: 'pt-BR',
-        args: [
-          '--disable-blink-features=AutomationControlled',
-          `--user-agent=${DEFAULT_USER_AGENT}`,
-        ],
-      }),
-      ...(model ? { model: model as any } : {}),
-    });
+    const launchWithProfile = async (profileDir: string) =>
+      Stagehand.create({
+        browser: await localBrowser.launch({
+          headless,
+          userDataDir: profileDir,
+          locale: 'pt-BR',
+          args: [
+            '--disable-blink-features=AutomationControlled',
+            `--user-agent=${DEFAULT_USER_AGENT}`,
+          ],
+        }),
+        ...(model ? { model: model as any } : {}),
+      });
+
+    const launchTempProfile = async (reason: string) => {
+      const tempProfileDir = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'lioapply-browser-'),
+      );
+      this.logger.warn(
+        `Perfil ${userDataDir} indisponível (${reason}). Usando perfil temporário isolado: ${tempProfileDir}`,
+      );
+      try {
+        const stagehand = await launchWithProfile(tempProfileDir);
+        return { stagehand, tempProfileDir };
+      } catch (err) {
+        fs.rmSync(tempProfileDir, { recursive: true, force: true });
+        throw err;
+      }
+    };
+
+    const { inUseByLiveProcess } = cleanStaleProfileLocks(userDataDir);
+    if (inUseByLiveProcess) {
+      return launchTempProfile('em uso por outro processo');
+    }
+
+    try {
+      const stagehand = await launchWithProfile(userDataDir);
+      return { stagehand };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (PROFILE_IN_USE_RE.test(msg)) {
+        return launchTempProfile('exit code 21 / perfil bloqueado');
+      }
+      throw err;
+    }
   }
 
   private async getOrCreateSession(
@@ -388,10 +476,11 @@ export class StagehandBrowserService implements OnModuleDestroy {
     const desiredHeadless =
       overrides?.headless ?? this.homeService.readConfig().browser.headless ?? true;
 
+    // A single StagehandBrowserService shares one userDataDir: reuse the active session even if the LLM passes a new sessionId.
     const targetId =
       sessionId && this.sessions.has(sessionId)
         ? sessionId
-        : !sessionId
+        : this.sessions.size > 0
           ? Array.from(this.sessions.keys()).at(-1)
           : undefined;
     if (targetId && this.sessions.has(targetId)) {
@@ -405,20 +494,23 @@ export class StagehandBrowserService implements OnModuleDestroy {
       const profileDir =
         this.homeService.readConfig().browser.userDataDir ||
         this.homeService.getPaths().browserProfileDir;
-      for (const lockFile of ['SingletonLock', 'SingletonSocket', 'SingletonCookie']) {
-        fs.rmSync(path.join(profileDir, lockFile), { force: true });
-      }
+      cleanStaleProfileLocks(profileDir);
     }
 
     const id = sessionId || crypto.randomUUID().slice(0, 8);
-    const stagehand = await this.createStagehandInstance({
+    const created = (await this.createStagehandInstance({
       headless: desiredHeadless,
-    });
+    })) as { stagehand?: any; tempProfileDir?: string };
+    const stagehand = created?.stagehand ?? created;
+    const tempProfileDir = created?.stagehand
+      ? created.tempProfileDir
+      : undefined;
     const session: ManagedSession = {
       id,
       stagehand,
       headless: desiredHeadless,
       lastUsedAt: Date.now(),
+      ...(tempProfileDir ? { tempProfileDir } : {}),
     };
     this.sessions.set(id, session);
     return session;

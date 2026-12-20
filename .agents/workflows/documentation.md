@@ -65,6 +65,7 @@ src/
         ├── defaults.ts            # Neutral fallbacks
         ├── env.ts                 # firstEnv
         ├── evolution.ts           # Evolution API URL / key resolution
+        ├── file-import.ts         # Safe file text extraction (PDF/DOCX/TXT/MD/YAML/JSON) & terminal path helpers
         ├── http.ts                # sleep, postJson, postChatJson
         ├── http-security.ts       # ApiKeyAuthGuard, WebhookSecretGuard, HttpValidationPipe
         ├── imap.ts                # Read-only TLS IMAP connector

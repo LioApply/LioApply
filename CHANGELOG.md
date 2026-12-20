@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **File Upload & Import for Agent (#56):** Added `src/utils/file-import.ts` (`.pdf`, `.docx`, `.txt`, `.md`, `.yaml`, `.yml`, `.json` with 10 MB limit and truncation), CLI `/import <path>` plus inline `@file` / drag-and-drop detection, agent `read_local_file` tool, automatic `cv.yaml.bak` backup before overwriting, and WhatsApp `documentMessage` download via Evolution API (`getBase64FromMediaMessage`).
 - **CLI Lion Mascot (`src/cli/banner.ts`):** The interactive banner renders the LioApply lion in half-block pixel art (truecolor or 256 colors), with single-color Braille under `NO_COLOR` and stacked/text-only layouts for narrow terminals (#55).
 - **Interactive Shell UI (`src/cli/ui/`, `commands.ts`, `status.ts`):** `@clack/prompts` menus, masked API key input and spinners, Tab completion and arrow-key history for slash commands, and a startup panel with provider/model, config, CV, PostgreSQL, Evolution API and daemon/cron status plus next steps.
 - **WhatsApp QR Code in the Terminal:** `/whatsapp_instance` renders a scannable QR Code instead of printing its raw payload.

@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { ApplicationRepository } from '../../repositories/application.repository';
 import { JobHistoryRepository } from '../../repositories/job-history.repository';
+import { LioAgentService } from '../agent/lio-agent.service';
 import { ApplicationTrackingService } from '../applications/application-tracking.service';
 import { CvOptimizationService } from '../cv/cv-optimization.service';
 import { WhatsappCommandService } from './whatsapp-command.service';
@@ -94,5 +95,55 @@ describe('WhatsappService & WhatsappCommandService (#32)', () => {
 
     await cmdService.handleWebhook(makePayload('/cv 42'));
     expect(handleCv).toHaveBeenCalledTimes(1);
+  });
+
+  it('imports supported WhatsApp document attachments and forwards extracted text to LioAgentService', async () => {
+    const repo = new ApplicationRepository(path.join(tmpDir, 'apps.json'));
+    const tracking = new ApplicationTrackingService(repo);
+    const sendMessage = jest.fn().mockResolvedValue({});
+    const getBase64FromMediaMessage = jest.fn().mockResolvedValue({
+      base64: Buffer.from('name: João Dev\nsummary: Fullstack Node/React').toString('base64'),
+      mimetype: 'text/plain',
+    });
+    const chat = jest.fn().mockResolvedValue({
+      reply: 'Li seu currículo João Dev!',
+      steps: 1,
+    });
+
+    const cmdService = new WhatsappCommandService(
+      tracking,
+      { sendMessage, getBase64FromMediaMessage } as unknown as WhatsappService,
+      undefined,
+      { chat } as unknown as LioAgentService,
+    );
+
+    const payload = {
+      instance: 'bot',
+      data: {
+        key: { remoteJid: '5511888888888@s.whatsapp.net', fromMe: false },
+        message: {
+          documentMessage: {
+            fileName: 'curriculo.txt',
+            mimetype: 'text/plain',
+            caption: 'Atualiza meu cv',
+          },
+        },
+      },
+    };
+
+    const res = await cmdService.handleWebhook(payload);
+    expect(res).toMatchObject({
+      status: 'completed',
+      command: 'document_import',
+      fileName: 'curriculo.txt',
+    });
+    expect(getBase64FromMediaMessage).toHaveBeenCalledWith('bot', payload.data);
+    expect(chat).toHaveBeenCalledWith(
+      'wa:5511888888888',
+      expect.stringContaining('João Dev'),
+    );
+    expect(sendMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ text: 'Li seu currículo João Dev!' }),
+    );
   });
 });
