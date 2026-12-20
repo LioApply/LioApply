@@ -125,7 +125,7 @@ export function renderCliBanner(
     paint('cyan', 'Seu próximo emprego começa numa conversa.', color),
     paint('dim', '─'.repeat(Math.min(INFO_WIDTH, columns)), color),
     options?.subtitle ?? 'CLI Interativa & Onboarding',
-    paint('dim', 'WHATSAPP · TYPESCRIPT · MIT', color),
+    paint('dim', 'WHATSAPP · TYPESCRIPT · AGPL-3.0', color),
   ];
 
   if (columns <= MASCOT_WIDTH || process.env.TERM === 'dumb') {

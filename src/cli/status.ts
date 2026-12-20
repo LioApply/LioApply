@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { LioApplyHomeService } from '../config/lioapply-home.service';
 import { CliStatusSnapshot } from '../interfaces/cli/cli.interface';
 import { BUILTIN_PROVIDER_PRESETS } from '../services/classifier/providers';
@@ -33,10 +34,14 @@ export async function collectStatus(
   const keyEnvs = preset?.keyEnvs ?? [];
   const pg = resolvePostgresTarget();
 
+  const cvPath = process.env.CV_BASE_PATH
+    ? path.resolve(process.cwd(), process.env.CV_BASE_PATH)
+    : paths.cvFile;
+
   const [postgresUp, evolutionUp, daemonRunning] = await Promise.all([
     isTcpPortOpen(pg.host, pg.port),
     isEvolutionReachable(evolutionUrl),
-    isDaemonRunning(Number(process.env.PORT || 3000)),
+    isDaemonRunning(Number(process.env.PORT) || 3000),
   ]);
 
   return {
@@ -50,7 +55,7 @@ export async function collectStatus(
       state: readConfigState(paths.configFile),
       onboarded: home.isOnboarded(),
     },
-    cv: { path: paths.cvFile, exists: fs.existsSync(paths.cvFile) },
+    cv: { path: cvPath, exists: fs.existsSync(cvPath) },
     postgresUp,
     evolutionUp,
     daemon: {

@@ -26,8 +26,10 @@ import {
 } from './env-setup';
 import {
   connectOrCreateEvolutionInstance,
+  getContainerTailLogs,
   getEvolutionConnectionState,
   isEvolutionReachable,
+  resolveHostEvolutionUrl,
   startInfraContainers,
   waitForEvolutionReady,
   waitForPostgresReady,
@@ -54,7 +56,7 @@ const print = (text: string) => process.stdout.write(`${text}\n`);
 const errorMessage = (err: unknown) =>
   sanitizeTerminalText(err instanceof Error ? err.message : String(err));
 const resolveEvolutionUrl = (env: Record<string, string>) =>
-  env.EVOLUTION_API_URL || env.evolutionApiUrl || 'http://localhost:8080';
+  resolveHostEvolutionUrl(env.EVOLUTION_API_URL || env.evolutionApiUrl);
 
 /** One browser per shell: `/login` and the agent share the same persistent Chromium profile. */
 async function getBrowser(ctx: ShellContext): Promise<StagehandBrowserService> {
@@ -124,6 +126,15 @@ async function handleUpCommand(ctx: ShellContext): Promise<void> {
       ? `⚠️ Containers iniciados, mas ainda sem resposta: ${pending.join(' e ')}.`
       : '✅ PostgreSQL e Evolution API online!',
   );
+  if (!result.evolution) {
+    const logs = getContainerTailLogs('evolution_api', 15);
+    if (logs) {
+      print('--- Últimos logs de evolution_api ---');
+      print(sanitizeTerminalText(logs));
+      print('-------------------------------------');
+    }
+    print('💡 Acompanhe com: docker logs -f evolution_api');
+  }
 }
 
 async function handleProviderCommand(ctx: ShellContext): Promise<void> {
@@ -232,7 +243,9 @@ async function handleCvCommand(
     process.env.VISUAL ||
     process.env.EDITOR ||
     (process.platform === 'win32' ? 'notepad' : 'nano')
-  ).split(/\s+/);
+  )
+    .trim()
+    .split(/\s+/);
   print(`✏️ Abrindo ${cvPath} com "${editor}"...`);
   const result = spawnSync(editor, [...editorArgs, cvPath], {
     stdio: 'inherit',

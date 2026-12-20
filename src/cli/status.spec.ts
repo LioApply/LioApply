@@ -100,4 +100,21 @@ describe('CLI status panel', () => {
       await new Promise((r) => server.close(r));
     }
   });
+
+  it('respects CV_BASE_PATH when checking if the base CV exists', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lioapply-status-cv-'));
+    try {
+      const home = new LioApplyHomeService(dir);
+      const customCv = path.join(dir, 'custom-cv.yaml');
+      fs.writeFileSync(customCv, 'name: Test\n');
+      process.env.CV_BASE_PATH = customCv;
+      process.env.DATABASE_URL = 'postgresql://u:p@127.0.0.1:1/db';
+      process.env.PORT = '1';
+
+      const status = await collectStatus(home, 'http://127.0.0.1:1');
+      expect(status.cv).toEqual({ path: customCv, exists: true });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -1,5 +1,47 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
 import * as net from 'node:net';
+
+const DOCKER_EVOLUTION_HOSTS = new Set(['evolution-api', 'evolution_api']);
+
+/** Returns true when running inside a Docker container. */
+export function isRunningInDocker(): boolean {
+  return fs.existsSync('/.dockerenv');
+}
+
+/** Rewrites Docker-internal Evolution hostnames to `localhost` when running on the host. */
+export function resolveHostEvolutionUrl(
+  rawUrl?: string,
+  inDocker = isRunningInDocker(),
+): string {
+  const value = (rawUrl || '').trim() || 'http://localhost:8080';
+  if (inDocker) return value;
+  try {
+    const url = new URL(value);
+    if (!DOCKER_EVOLUTION_HOSTS.has(url.hostname.toLowerCase())) {
+      return value;
+    }
+    url.hostname = 'localhost';
+    const next = url.toString();
+    return value.endsWith('/') ? next : next.replace(/\/$/, '');
+  } catch {
+    return value;
+  }
+}
+
+/** Returns the last lines of logs for a Docker container, or empty string if unavailable. */
+export function getContainerTailLogs(
+  containerName: string,
+  lines = 15,
+): string {
+  const res = spawnSync(
+    'docker',
+    ['logs', '--tail', String(lines), containerName],
+    { encoding: 'utf8', timeout: 3000 },
+  );
+  if (res.error) return '';
+  return `${res.stdout ?? ''}${res.stderr ?? ''}`.trim();
+}
 
 /** Checks whether a TCP port is accepting connections. */
 export function isTcpPortOpen(
@@ -37,13 +79,19 @@ export async function isEvolutionReachable(
 }
 
 /** Resolves the PostgreSQL host/port from the environment, defaulting to the bundled container. */
-export function resolvePostgresTarget(): { host: string; port: number } {
+export function resolvePostgresTarget(inDocker = isRunningInDocker()): {
+  host: string;
+  port: number;
+} {
   const raw =
     process.env.DATABASE_URL || process.env.DATABASE_CONNECTION_URI || '';
   try {
     const url = new URL(raw);
+    const rawHost = url.hostname || '127.0.0.1';
+    const host =
+      !inDocker && rawHost.toLowerCase() === 'postgres' ? '127.0.0.1' : rawHost;
     return {
-      host: url.hostname || '127.0.0.1',
+      host,
       port: Number(url.port || 5432),
     };
   } catch {
@@ -72,9 +120,13 @@ function runCaptured(
   command: string,
   args: string[],
   onOutput?: (line: string) => void,
+  env?: NodeJS.ProcessEnv,
 ): Promise<{ status: number | null; output: string; error?: Error }> {
   return new Promise((resolve) => {
-    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(command, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      ...(env ? { env } : {}),
+    });
     let output = '';
     const onData = (chunk: Buffer) => {
       const text = chunk.toString('utf8');
@@ -108,8 +160,9 @@ export async function startInfraContainers(
     'postgres',
     'evolution-api',
   ];
-  let res = await runCaptured('docker', ['compose', ...args], onOutput);
-  if (res.error) res = await runCaptured('docker-compose', args, onOutput);
+  const env = { ...process.env, LIOAPPLY_ENV_FILE: envFile };
+  let res = await runCaptured('docker', ['compose', ...args], onOutput, env);
+  if (res.error) res = await runCaptured('docker-compose', args, onOutput, env);
 
   if (res.error) {
     return {
@@ -152,7 +205,7 @@ export function waitForPostgresReady(maxWaitMs = 35000): Promise<boolean> {
 /** Polls Evolution API until it responds or timeout elapses. */
 export function waitForEvolutionReady(
   baseUrl: string,
-  maxWaitMs = 35000,
+  maxWaitMs = 75000,
 ): Promise<boolean> {
   return pollUntil(() => isEvolutionReachable(baseUrl, 1500), maxWaitMs);
 }

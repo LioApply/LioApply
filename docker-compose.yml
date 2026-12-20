@@ -8,7 +8,8 @@ services:
     ports:
       - "3000:3000"
     env_file:
-      - .env
+      - path: ${LIOAPPLY_ENV_FILE:-.env}
+        required: false
     environment:
       - PORT=3000
       - LIOAPPLY_HOME=/data/lioapply
@@ -38,17 +39,25 @@ services:
     ports:
       - "8080:8080"
     env_file:
-      - .env
+      - path: ${LIOAPPLY_ENV_FILE:-.env}
+        required: false
     environment:
-      - SERVER_URL=http://localhost:8080
+      - SERVER_PORT=8080
+      - SERVER_URL=${EVOLUTION_SERVER_URL:-http://localhost:8080}
+      - AUTHENTICATION_API_KEY=${AUTHENTICATION_API_KEY:-${apiKey:-lioapply-local-key}}
+      - DATABASE_ENABLED=true
       - DATABASE_PROVIDER=postgresql
       - DATABASE_CONNECTION_URI=postgresql://postgres:PASSWORD@postgres:5432/postgres?schema=public
+      - DATABASE_SAVE_DATA_INSTANCE=true
+      - CACHE_LOCAL_ENABLED=true
+      - CACHE_REDIS_ENABLED=false
     volumes:
       - evolution_instances:/evolution/instances
     networks:
       - evolution-net
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://localhost:8080"]
       interval: 10s
@@ -69,6 +78,12 @@ services:
       - postgres_data:/var/lib/postgresql/data
     networks:
       - evolution-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
 
   pgadmin:
     image: dpage/pgadmin4:latest
