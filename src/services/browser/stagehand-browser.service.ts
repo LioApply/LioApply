@@ -72,6 +72,52 @@ export function cleanStaleProfileLocks(profileDir: string): {
 }
 
 const SESSION_TTL_MS = 10 * 60 * 1000;
+const MAX_FALLBACK_TEXT_CHARS = 8000;
+const MIN_SCOPED_TEXT_CHARS = 80;
+
+const MAIN_CONTENT_SELECTORS = [
+  'main',
+  '[role="main"]',
+  '.jobs-search-results-list',
+  '.jobs-search__results-list',
+  '.scaffold-layout__list',
+  '.jobs-details__main-content',
+  '.job-view-layout',
+  '#mosaic-provider-jobcards',
+  '[data-testid="job-list"]',
+  '[data-testid="job-search-results"]',
+  '.job-listings',
+  '.jobs-list',
+  '#job-details',
+  'article',
+] as const;
+
+const NOISE_IGNORE_SELECTORS = [
+  'header',
+  'footer',
+  'nav',
+  'aside',
+  '[role="navigation"]',
+  '[role="banner"]',
+  '[role="contentinfo"]',
+  '.msg-overlay-list-bubble',
+] as const;
+
+function isEmptyExtraction(data: unknown): boolean {
+  if (data === null || data === undefined) return true;
+  if (typeof data === 'string') return data.trim().length === 0;
+  if (Array.isArray(data)) return data.length === 0;
+  if (typeof data === 'object') {
+    const record = data as Record<string, unknown>;
+    const keys = Object.keys(record);
+    if (keys.length === 0) return true;
+    if (keys.length === 1 && keys[0] === 'extraction') {
+      const value = record.extraction;
+      return typeof value !== 'string' || value.trim().length === 0;
+    }
+  }
+  return false;
+}
 
 @Injectable()
 export class StagehandBrowserService implements OnModuleDestroy {
@@ -132,17 +178,21 @@ export class StagehandBrowserService implements OnModuleDestroy {
       }
     }
 
-    // OpenRouter, Ollama, or fallback when primary provider key is absent
+    // OpenRouter, NVIDIA NIM, Ollama, or fallback when primary provider key is absent
     const openAiProvider =
-      provider === 'openrouter' || provider === 'ollama'
+      provider === 'openrouter' ||
+      provider === 'nvidia' ||
+      provider === 'ollama'
         ? provider
         : firstEnv(['OPEN_ROUTER_API_KEY', 'OPENROUTER_API_KEY'])
           ? 'openrouter'
-          : firstEnv(['GROQ_API_KEY'])
-            ? 'groq'
-            : firstEnv(['GEMINI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'])
-              ? 'gemini'
-              : undefined;
+          : firstEnv(['NVIDIA_API_KEY'])
+            ? 'nvidia'
+            : firstEnv(['GROQ_API_KEY'])
+              ? 'groq'
+              : firstEnv(['GEMINI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'])
+                ? 'gemini'
+                : undefined;
 
     if (openAiProvider === 'gemini') {
       return {
@@ -156,7 +206,11 @@ export class StagehandBrowserService implements OnModuleDestroy {
         apiKey: firstEnv(['GROQ_API_KEY']),
       };
     }
-    if (openAiProvider === 'openrouter' || openAiProvider === 'ollama') {
+    if (
+      openAiProvider === 'openrouter' ||
+      openAiProvider === 'nvidia' ||
+      openAiProvider === 'ollama'
+    ) {
       return this.createOpenAiClientLlm(
         openAiProvider,
         openAiProvider === provider ? cfg.ai.model : undefined,
@@ -167,7 +221,7 @@ export class StagehandBrowserService implements OnModuleDestroy {
   }
 
   private createOpenAiClientLlm(
-    provider: 'openrouter' | 'ollama',
+    provider: 'openrouter' | 'nvidia' | 'ollama',
     modelOverride?: string,
   ): { generate: (req: any) => Promise<any> } | undefined {
     const preset = BUILTIN_PROVIDER_PRESETS.find((p) => p.id === provider);
@@ -258,6 +312,9 @@ export class StagehandBrowserService implements OnModuleDestroy {
     const session = await this.getOrCreateSession(undefined, { headless: false });
     const page = await this.getActivePage(session.stagehand);
     await page.goto(url, { waitUntil: 'domcontentloaded' });
+    if (typeof page.waitForLoadState === 'function') {
+      await page.waitForLoadState('networkidle', 5000).catch(() => undefined);
+    }
     const currentUrl = String((await page.url().catch(() => url)) || url);
     return {
       sessionId: session.id,
@@ -282,6 +339,9 @@ export class StagehandBrowserService implements OnModuleDestroy {
     const session = await this.getOrCreateSession(sessionId);
     const page = await this.getActivePage(session.stagehand);
     await page.goto(url, { waitUntil: 'domcontentloaded' });
+    if (typeof page.waitForLoadState === 'function') {
+      await page.waitForLoadState('networkidle', 5000).catch(() => undefined);
+    }
     const currentUrl = String((await page.url().catch(() => url)) || url);
     const html = String(
       (await page
@@ -294,7 +354,10 @@ export class StagehandBrowserService implements OnModuleDestroy {
     let handoffUrl: string | undefined;
 
     if (blockedGate) {
-      const h = await this.handoff.createHandoff(page, blockedGate);
+      const h = await this.handoff.createHandoff(async () => {
+        session.lastUsedAt = Date.now();
+        return this.getActivePage(session.stagehand);
+      }, blockedGate);
       handoffId = h.handoffId;
       handoffUrl = h.handoffUrl;
     }
@@ -335,21 +398,165 @@ export class StagehandBrowserService implements OnModuleDestroy {
     };
   }
 
+  private async resolveExtractionScope(
+    page: any,
+    explicitSelector?: string,
+  ): Promise<{
+    locator?: any;
+    ignoreLocators?: any[];
+    scopedSelector?: string;
+  }> {
+    if (typeof page?.locator !== 'function') {
+      return {};
+    }
+
+    const trimmed = explicitSelector?.trim();
+    if (trimmed) {
+      return {
+        locator: page.locator(trimmed),
+        scopedSelector: trimmed,
+      };
+    }
+
+    const script = `(() => {
+      const mainSelectors = ${JSON.stringify(MAIN_CONTENT_SELECTORS)};
+      const noiseSelectors = ${JSON.stringify(NOISE_IGNORE_SELECTORS)};
+      const minChars = ${MIN_SCOPED_TEXT_CHARS};
+      let mainSelector = null;
+      let mainEl = null;
+      for (const sel of mainSelectors) {
+        const matches = document.querySelectorAll(sel);
+        if (matches.length === 1) {
+          const el = matches[0];
+          const textLen = ((el && el.innerText) || '').trim().length;
+          if (textLen >= minChars) {
+            mainSelector = sel;
+            mainEl = el;
+            break;
+          }
+        }
+      }
+      const matchedNoise = [];
+      for (const sel of noiseSelectors) {
+        const matches = document.querySelectorAll(sel);
+        if (matches.length === 1) {
+          const el = matches[0];
+          if (!mainEl || (el !== mainEl && !el.contains(mainEl))) {
+            matchedNoise.push(sel);
+          }
+        }
+      }
+      return { mainSelector, noiseSelectors: matchedNoise };
+    })()`;
+
+    const detected = (await page.evaluate(script).catch(() => null)) as {
+      mainSelector?: string | null;
+      noiseSelectors?: string[];
+    } | null;
+
+    if (!detected) return {};
+
+    const mainSelector =
+      typeof detected.mainSelector === 'string' && detected.mainSelector.trim()
+        ? detected.mainSelector.trim()
+        : undefined;
+    const noiseSelectors = Array.isArray(detected.noiseSelectors)
+      ? detected.noiseSelectors.filter(
+          (s): s is string => typeof s === 'string' && s.trim().length > 0,
+        )
+      : [];
+
+    return {
+      ...(mainSelector
+        ? { locator: page.locator(mainSelector), scopedSelector: mainSelector }
+        : {}),
+      ...(noiseSelectors.length > 0
+        ? { ignoreLocators: noiseSelectors.map((s) => page.locator(s)) }
+        : {}),
+    };
+  }
+
   async extract(
     instruction: string,
     sessionId?: string,
-  ): Promise<{ sessionId: string; data: unknown }> {
+    selector?: string,
+  ): Promise<{
+    sessionId: string;
+    url: string;
+    title: string;
+    data: unknown;
+    scopedSelector?: string;
+    fallbackText?: string;
+    blockedGate?: string;
+  }> {
     const session = await this.getOrCreateSession(sessionId);
-    const res = await session.stagehand.extract(instruction);
-    return { sessionId: session.id, data: res?.data ?? res };
+    const page = await this.getActivePage(session.stagehand);
+    const scope = await this.resolveExtractionScope(page, selector);
+    const extractOptions = {
+      page,
+      ...(scope.locator ? { locator: scope.locator } : {}),
+      ...(scope.ignoreLocators?.length
+        ? { ignoreLocators: scope.ignoreLocators }
+        : {}),
+    };
+    const res = await session.stagehand.extract(instruction, extractOptions);
+    const data = res?.data ?? res;
+    const url = String((await page.url().catch(() => '')) || '');
+    const title = String((await page.title().catch(() => '')) || '');
+
+    let fallbackText: string | undefined;
+    let blockedGate: string | undefined;
+
+    if (isEmptyExtraction(data)) {
+      const textExpr = scope.scopedSelector
+        ? `(document.querySelector(${JSON.stringify(scope.scopedSelector)})?.innerText || document.body?.innerText || "")`
+        : 'document.body?.innerText || ""';
+      const rawText = String(
+        (await page.evaluate(textExpr).catch(() => '')) || '',
+      );
+      const normalized = rawText.replace(/\s+/g, ' ').trim();
+      if (normalized) {
+        fallbackText = normalized.slice(0, MAX_FALLBACK_TEXT_CHARS);
+      }
+
+      const html = String(
+        (await page
+          .evaluate('document.documentElement?.outerHTML || ""')
+          .catch(() => '')) || '',
+      );
+      const gate = detectBlockingGateFromHtml(html, url);
+      if (gate) {
+        blockedGate = `${gate.type}: ${gate.reason}`;
+      }
+    }
+
+    return {
+      sessionId: session.id,
+      url,
+      title,
+      data,
+      ...(scope.scopedSelector ? { scopedSelector: scope.scopedSelector } : {}),
+      ...(fallbackText ? { fallbackText } : {}),
+      ...(blockedGate ? { blockedGate } : {}),
+    };
   }
 
   async observe(
     instruction?: string,
     sessionId?: string,
+    selector?: string,
   ): Promise<{ sessionId: string; actions: unknown }> {
     const session = await this.getOrCreateSession(sessionId);
-    const actions = await session.stagehand.observe(instruction);
+    const page = await this.getActivePage(session.stagehand);
+    const scope = await this.resolveExtractionScope(page, selector);
+    const observeOptions = {
+      page,
+      ...(scope.locator ? { locator: scope.locator } : {}),
+      ...(scope.ignoreLocators?.length
+        ? { ignoreLocators: scope.ignoreLocators }
+        : {}),
+    };
+    const actions = await session.stagehand.observe(instruction, observeOptions);
     return { sessionId: session.id, actions };
   }
 
@@ -358,7 +565,8 @@ export class StagehandBrowserService implements OnModuleDestroy {
     sessionId?: string,
   ): Promise<{ sessionId: string; result: unknown }> {
     const session = await this.getOrCreateSession(sessionId);
-    const result = await session.stagehand.act(instruction);
+    const page = await this.getActivePage(session.stagehand);
+    const result = await session.stagehand.act(instruction, { page });
     return { sessionId: session.id, result };
   }
 
@@ -415,7 +623,7 @@ export class StagehandBrowserService implements OnModuleDestroy {
     const model = this.resolveStagehandModel();
     if (!model) {
       throw new Error(
-        'Nenhum LLM configurado para o Stagehand. Execute /provider ou defina GROQ_API_KEY, GEMINI_API_KEY ou OPEN_ROUTER_API_KEY.',
+        'Nenhum LLM configurado para o Stagehand. Execute /provider ou defina GROQ_API_KEY, GEMINI_API_KEY, OPEN_ROUTER_API_KEY ou NVIDIA_API_KEY.',
       );
     }
     const headless = overrides?.headless ?? cfg.browser.headless ?? true;
@@ -517,9 +725,17 @@ export class StagehandBrowserService implements OnModuleDestroy {
   }
 
   private async getActivePage(stagehand: any): Promise<any> {
-    const pages = await stagehand.browser.context.pages();
-    if (pages?.length) return pages[0];
-    return stagehand.browser.context.newPage();
+    const ctx = stagehand.browser?.context;
+    if (typeof ctx?.activePage === 'function') {
+      const active = await ctx.activePage().catch(() => null);
+      if (active) return active;
+    }
+    const pages = await ctx.pages();
+    const page = pages?.length ? pages[pages.length - 1] : await ctx.newPage();
+    if (typeof ctx?.setActivePage === 'function') {
+      await ctx.setActivePage(page).catch(() => undefined);
+    }
+    return page;
   }
 
   private async pruneExpiredSessions(): Promise<void> {

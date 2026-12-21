@@ -20,9 +20,13 @@ export interface ParsedEvolutionDocument {
 }
 
 export interface ParsedEvolutionWebhook {
+  event?: string;
+  messageId?: string;
   fromMe: boolean;
+  isGroup?: boolean;
+  isSelfChat?: boolean;
   text: string;
-  /** Digits-only phone number extracted from `key.remoteJid` (undefined when not a user JID). */
+  /** Digits-only phone number extracted from `key.remoteJid` / `key.remoteJidAlt`. */
   senderNumber?: string;
   instance?: string;
   document?: ParsedEvolutionDocument;

@@ -170,11 +170,14 @@ export class LioApplyHomeService {
           }
           if (
             parsed?.classifier?.provider &&
-            (['groq', 'gemini', 'openrouter', 'ollama'] as const).includes(
+            (
+              ['groq', 'gemini', 'openrouter', 'nvidia', 'ollama'] as const
+            ).includes(
               parsed.classifier.provider as
                 | 'groq'
                 | 'gemini'
                 | 'openrouter'
+                | 'nvidia'
                 | 'ollama',
             )
           ) {
@@ -182,6 +185,7 @@ export class LioApplyHomeService {
               | 'groq'
               | 'gemini'
               | 'openrouter'
+              | 'nvidia'
               | 'ollama';
             base.ai.model = parsed.classifier.model;
           }

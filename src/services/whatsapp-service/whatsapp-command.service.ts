@@ -26,9 +26,13 @@ const HELP_TEXT = [
   '• `/help` — Lista os comandos disponíveis',
 ].join('\n');
 
+const BOT_ECHO_TTL_MS = 60_000;
+
 @Injectable()
 export class WhatsappCommandService {
   private readonly logger = new Logger(WhatsappCommandService.name);
+  private readonly recentBotMessageIds = new Map<string, number>();
+  private readonly recentBotTexts = new Map<string, number>();
 
   constructor(
     private readonly tracking: ApplicationTrackingService,
@@ -37,19 +41,95 @@ export class WhatsappCommandService {
     @Optional() private readonly agent?: LioAgentService,
   ) {}
 
+  private pruneBotEchoCache(now: number): void {
+    for (const [id, ts] of this.recentBotMessageIds.entries()) {
+      if (now - ts > BOT_ECHO_TTL_MS) this.recentBotMessageIds.delete(id);
+    }
+    for (const [text, ts] of this.recentBotTexts.entries()) {
+      if (now - ts > BOT_ECHO_TTL_MS) this.recentBotTexts.delete(text);
+    }
+  }
+
+  private rememberBotOutgoingText(text: string): void {
+    const normalized = text.trim();
+    if (!normalized) return;
+    const now = Date.now();
+    this.pruneBotEchoCache(now);
+    this.recentBotTexts.set(normalized, now);
+  }
+
+  private rememberBotMessageId(result: unknown): void {
+    const id = (result as { key?: { id?: unknown } } | undefined)?.key?.id;
+    if (typeof id === 'string' && id.trim()) {
+      const now = Date.now();
+      this.pruneBotEchoCache(now);
+      this.recentBotMessageIds.set(id.trim(), now);
+    }
+  }
+
+  private isBotEcho(messageId?: string, text?: string): boolean {
+    const now = Date.now();
+    this.pruneBotEchoCache(now);
+    if (messageId && this.recentBotMessageIds.has(messageId)) {
+      return true;
+    }
+    const normalized = text?.trim();
+    if (normalized && this.recentBotTexts.has(normalized)) {
+      return true;
+    }
+    return false;
+  }
+
   async handleWebhook(payload: Record<string, unknown>) {
     const webhook = parseEvolutionWebhook(payload);
-    if (webhook.fromMe) return { status: 'ignored', reason: 'fromMe' };
+    if (
+      webhook.event &&
+      webhook.event.toLowerCase().replace(/_/g, '.') !== 'messages.upsert'
+    ) {
+      return { status: 'ignored', reason: 'event' };
+    }
+    if (webhook.isGroup) return { status: 'ignored', reason: 'group' };
+    if (webhook.fromMe) {
+      if (this.isBotEcho(webhook.messageId, webhook.text)) {
+        this.logger.debug(
+          `Ignorando eco de mensagem enviada pelo próprio bot (${webhook.messageId || 'sem-id'}).`,
+        );
+        return { status: 'ignored', reason: 'botEcho' };
+      }
+      if (!webhook.isSelfChat) {
+        return { status: 'ignored', reason: 'fromMe' };
+      }
+    }
 
     const number = webhook.senderNumber || process.env.WHATSAPP_NUMBER;
     const instanceName =
       webhook.instance || process.env.INSTANCE_NAME || 'job-bot';
-    const reply = (text: string) =>
-      number && instanceName && this.whatsapp
-        ? this.whatsapp
-            .sendMessage({ instanceName, number, text, delay: 400 })
-            .catch(() => undefined)
-        : Promise.resolve();
+    const preview = webhook.text.trim().slice(0, 80);
+    if (preview || webhook.document) {
+      this.logger.log(
+        `📩 Webhook WhatsApp (${instanceName}) de ${number || 'desconhecido'}${webhook.isSelfChat ? ' [self-chat]' : ''}: ${preview || `[doc: ${webhook.document?.fileName}]`}`,
+      );
+    }
+
+    const reply = (text: string) => {
+      if (!number || !instanceName || !this.whatsapp) {
+        return Promise.resolve();
+      }
+      this.rememberBotOutgoingText(text);
+      return this.whatsapp
+        .sendMessage({ instanceName, number, text, delay: 400 })
+        .then((res) => {
+          this.rememberBotMessageId(res);
+          return res;
+        })
+        .catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          this.logger.warn(
+            `⚠️ Falha ao enviar resposta WhatsApp (${instanceName} -> ${number}): ${msg}`,
+          );
+          return undefined;
+        });
+    };
 
     const cmd = parseWhatsappBotCommand(webhook.text);
     if (!cmd) {
@@ -118,12 +198,19 @@ export class WhatsappCommandService {
           : { status: 'ignored', reason: 'CvOptimizationService unavailable' };
       }
       if (this.agent && webhook.text.trim()) {
-        const res = await this.agent.chat(
-          `wa:${number || 'default'}`,
-          webhook.text.trim(),
-        );
-        await reply(res.reply);
-        return { status: 'completed', command: 'agent', steps: res.steps };
+        try {
+          const res = await this.agent.chat(
+            `wa:${number || 'default'}`,
+            webhook.text.trim(),
+          );
+          await reply(res.reply);
+          return { status: 'completed', command: 'agent', steps: res.steps };
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          this.logger.warn(`⚠️ Falha no agente via WhatsApp: ${message}`);
+          await reply(`❌ *Erro no agente:* ${message}`);
+          return { status: 'error', command: 'agent', message };
+        }
       }
       return { status: 'ignored', reason: 'No matching command' };
     }

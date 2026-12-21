@@ -148,5 +148,60 @@ describe('LioAgentService', () => {
     const resumed = await agent.chat('cli', 'pronto');
     expect(mockBrowser.resumeAfterHandoff).toHaveBeenCalledWith('h1', 's1');
     expect(resumed.reply).toContain('Encontrei 3 vagas de React');
+
+    const secondTurnMessages = mockLlm.generateTurn.mock.calls[1][0];
+    const fcIdx = secondTurnMessages.findIndex(
+      (m: { role: string; toolCalls?: unknown[] }) =>
+        m.role === 'assistant' && m.toolCalls?.length,
+    );
+    expect(fcIdx).toBeGreaterThan(0);
+    expect(secondTurnMessages[fcIdx - 1].role).toBe('user');
+    expect(secondTurnMessages[fcIdx + 1].role).toBe('tool');
+  });
+
+  it('forwards selector to browser_extract and truncates oversized tool outputs', async () => {
+    const hugeText = 'X'.repeat(12000);
+    (mockBrowser.extract as jest.Mock).mockResolvedValueOnce({
+      sessionId: 's1',
+      url: 'https://example.com/jobs',
+      title: 'Jobs',
+      data: { text: hugeText },
+      scopedSelector: '.jobs-list',
+    });
+
+    mockLlm.generateTurn
+      .mockResolvedValueOnce({
+        content: '',
+        toolCalls: [
+          {
+            id: 'c1',
+            name: 'browser_extract',
+            arguments: {
+              instruction: 'Extraia as vagas',
+              sessionId: 's1',
+              selector: '.jobs-list',
+            },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        content: 'Pronto.',
+        toolCalls: [],
+      });
+
+    await agent.chat('cli', 'Extraia as vagas');
+
+    expect(mockBrowser.extract).toHaveBeenCalledWith(
+      'Extraia as vagas',
+      's1',
+      '.jobs-list',
+    );
+    const secondCallMessages = mockLlm.generateTurn.mock.calls[1][0];
+    const toolMsg = secondCallMessages.find(
+      (m: { role: string; name?: string }) =>
+        m.role === 'tool' && m.name === 'browser_extract',
+    );
+    expect(toolMsg.content).toContain('[truncado para economizar tokens');
+    expect(toolMsg.content.length).toBeLessThan(8300);
   });
 });

@@ -117,6 +117,11 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
           type: 'string',
           description: 'What structured data to extract.',
         },
+        selector: {
+          type: 'string',
+          description:
+            'Optional CSS selector to scope extraction to a specific container (e.g., "main", ".jobs-search-results-list", "#job-details") to save tokens.',
+        },
         sessionId: { type: 'string', description: 'Optional session ID.' },
       },
       required: ['instruction'],
@@ -132,6 +137,11 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
         instruction: {
           type: 'string',
           description: 'Optional observation focus instruction.',
+        },
+        selector: {
+          type: 'string',
+          description:
+            'Optional CSS selector to scope observation to a specific container.',
         },
         sessionId: { type: 'string', description: 'Optional session ID.' },
       },
@@ -687,16 +697,29 @@ export class LioMcpService {
           str(args.handoffId),
           optStr(args.sessionId),
         );
-      case 'lioapply_browser_extract':
-        return this.browser.extract(
-          str(args.instruction),
-          optStr(args.sessionId),
-        );
-      case 'lioapply_browser_observe':
-        return this.browser.observe(
-          optStr(args.instruction),
-          optStr(args.sessionId),
-        );
+      case 'lioapply_browser_extract': {
+        const selector = optStr(args.selector);
+        return selector
+          ? this.browser.extract(
+              str(args.instruction),
+              optStr(args.sessionId),
+              selector,
+            )
+          : this.browser.extract(str(args.instruction), optStr(args.sessionId));
+      }
+      case 'lioapply_browser_observe': {
+        const selector = optStr(args.selector);
+        return selector
+          ? this.browser.observe(
+              optStr(args.instruction),
+              optStr(args.sessionId),
+              selector,
+            )
+          : this.browser.observe(
+              optStr(args.instruction),
+              optStr(args.sessionId),
+            );
+      }
       case 'lioapply_browser_act':
         return this.browser.act(str(args.instruction), optStr(args.sessionId));
       case 'lioapply_browser_upload':

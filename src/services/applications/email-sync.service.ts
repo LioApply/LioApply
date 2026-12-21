@@ -30,7 +30,7 @@ const ACTIVE_STATUSES = new Set<ApplicationStatus>([
   'technical_test',
   'interview',
 ]);
-const CHAT_PRIORITY = ['groq', 'gemini', 'openrouter', 'ollama'];
+const CHAT_PRIORITY = ['groq', 'gemini', 'openrouter', 'nvidia', 'ollama'];
 
 const RECRUITING_SIGNAL_RE =
   /\b(gupy|greenhouse|lever\.co|ashby|workable|inhire|quickin|solides|recruitee|teamtailor|smartrecruiters|myworkday|breezy|linkedin|glassdoor|indeed|vaga|candidatura|processo seletivo|entrevista|interview|application|applying|applied|recruiting|recruiter|talent|rh|carreira|careers|hiring)\b/i;

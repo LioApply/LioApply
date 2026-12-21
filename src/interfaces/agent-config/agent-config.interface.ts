@@ -1,4 +1,9 @@
-export type AgentAiProvider = 'groq' | 'gemini' | 'openrouter' | 'ollama';
+export type AgentAiProvider =
+  | 'groq'
+  | 'gemini'
+  | 'openrouter'
+  | 'nvidia'
+  | 'ollama';
 
 export interface AgentSourceConfig {
   id: string;

@@ -621,6 +621,325 @@
         "description": "Fixed pkill -f self-kill (SIGTERM 143) during SSH deploy by anchoring the pattern to ^node .*dist/(main|cli)\\.js (--listen|start)$ and adding .lioapply-daemon.pid tracking.",
         "timestamp": "2026-12-19T04:41:03.517Z"
       }
+    },
+    {
+      "graphType": "Code",
+      "id": "b03ed3f9-3e87-441e-a7ab-00f30d45d385",
+      "type": "code_change",
+      "data": {
+        "file": "src/repositories/job-history.repository.ts",
+        "agentThought": "bug",
+        "description": "Skip PostgreSQL pool creation in JobHistoryRepository.onModuleInit() when DATABASE_URL/DATABASE_CONNECTION_URI are unset or LIOAPPLY_MCP_MODE=1 so lioapply mcp works standalone.",
+        "timestamp": "2026-12-19T04:54:31.112Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "d07583d7-d898-4ddd-981f-cd9f66be06ca",
+      "type": "code_change",
+      "data": {
+        "file": "src/utils/http.ts",
+        "agentThought": "bug",
+        "description": "Added default LioApply User-Agent header to postJson and increased postChatJson timeout to 90s (configurable via LLM_HTTP_TIMEOUT_MS).",
+        "timestamp": "2026-12-19T05:18:39.459Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "a704054f-8209-489a-a5e2-fa8ba5e996ba",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/cv/cv-optimization.service.ts",
+        "agentThought": "bug",
+        "description": "Added skipAudit option and fault-tolerant try/catch around post-generation CV audit so MCP optimize_cv runs in a single LLM call by default.",
+        "timestamp": "2026-12-19T05:18:39.485Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "f321077b-830d-4a29-9809-4d8f81335404",
+      "type": "code_change",
+      "data": {
+        "file": "scripts/postinstall.js",
+        "agentThought": "bug",
+        "description": "Skipped Chromium auto-download in non-TTY environments and stopped inheriting stdout so npx lioapply mcp never hangs or pollutes JSON-RPC.",
+        "timestamp": "2026-12-19T05:18:39.505Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "4b4e8c61-2688-4d3d-a020-4266b7595cf1",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/cv/cv-config.service.ts",
+        "agentThought": "fix",
+        "description": "Added ~/.lioapply/config.yaml ai.* fallback and ~/.lioapply/cv.yaml lookup with mtimeMs-aware cache invalidation to CvConfigService.",
+        "timestamp": "2026-12-19T12:05:14.737Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "3bbdfc6a-30f7-4153-9af2-b4008be534ec",
+      "type": "code_change",
+      "data": {
+        "file": "src/utils/provider-fallback.ts",
+        "agentThought": "fix",
+        "description": "Differentiated AllProvidersExhaustedError titles and suggestions for timeout, 401/403/1010 block, 429 quota, and generic errors.",
+        "timestamp": "2026-12-19T12:05:14.780Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "6c40488c-ac15-4e6c-bc13-00e4fd5ba970",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/cv/cv-llm.service.ts",
+        "agentThought": "bug",
+        "description": "Normalized optional baseCv arrays before accessing .length in parseTailoredPatchJson and matchBaseItem to avoid TypeError and prevent hallucinated items.",
+        "timestamp": "2026-12-19T12:14:41.060Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "335568b9-ff33-476d-bb42-fcf0a8f25be5",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/mcp/lio-mcp.service.ts",
+        "agentThought": "decision",
+        "description": "Added lioapply_compile_cv MCP tool (21st tool) for instant zero-LLM Typst PDF compilation from host-agent patches.",
+        "timestamp": "2026-12-19T12:29:42.153Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "8749421b-d63e-49c6-9bfa-be9adfd0e031",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/cv/prompts/cv-ats.prompt.ts",
+        "agentThought": "decision",
+        "description": "Added compact same-language minimal patch prompt (~4x fewer tokens) while preserving full translation prompt for cross-language jobs.",
+        "timestamp": "2026-12-19T12:29:42.181Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "4ccc41a4-7f90-4468-90f4-35d1038f5e1f",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/browser/stagehand-browser.service.ts",
+        "agentThought": "fix",
+        "description": "Align getActivePage() with context.activePage()/setActivePage(), pass { page } to Stagehand extract/observe/act, wait for networkidle (5s best-effort) in navigate(), and return url/title/fallbackText/blockedGate when extract() returns empty.",
+        "timestamp": "2026-12-21T02:40:03.820Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "dc5f96ea-cbe3-47a8-860d-23ee5b41fdf3",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/browser/stagehand-browser.service.spec.ts",
+        "agentThought": "test",
+        "description": "Add unit tests for activePage() preference + { page } forwarding, networkidle timeout resilience in navigate(), and url/title/fallbackText fallback on empty Stagehand extraction.",
+        "timestamp": "2026-12-21T02:40:03.826Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "f8c746e2-a331-4a8f-975b-206e30342ced",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/browser/browser-handoff.service.ts",
+        "agentThought": "bug",
+        "description": "Browser Handoff threw CDP -32001 Session with given id not found on Runtime.evaluate after password/login navigation because createHandoff held a static stale page reference and polled /frame every 700ms concurrently without serialization.",
+        "timestamp": "2026-12-21T03:44:25.495Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "60ef2ee4-39cb-4ace-ac47-e743e43e69d7",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/browser/browser-handoff.service.ts",
+        "agentThought": "fix",
+        "description": "Updated BrowserHandoffService to accept a dynamic page resolver, serialize CDP operations via opChain, retry once on stale CDP session errors (-32001/Target closed/Execution context destroyed), cache lastFrame on transient screenshot failures, and use sequential fetch+blob frame polling with password masking and status indicator in the handoff UI.",
+        "timestamp": "2026-12-21T03:44:25.504Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "410e0344-395a-46fb-a8fd-cb7d3a16aab6",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/browser/stagehand-browser.service.ts",
+        "agentThought": "fix",
+        "description": "Passed a dynamic active-page resolver to BrowserHandoffService.createHandoff in StagehandBrowserService.navigate, updated session.lastUsedAt on activity, and made getActivePage safely catch activePage() errors and fall back to the latest tab.",
+        "timestamp": "2026-12-21T03:44:25.521Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "06a2cd4f-57b5-4ba8-ac14-8a448e7916a7",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/agent/agent-llm.service.ts",
+        "agentThought": "bug",
+        "description": "Gemini API (especially Gemini 3+ and thinking models) rejected multi-turn function calling because AgentLlmService dropped thoughtSignature from functionCall parts, leaked thought:true text parts, sent separate user turns for parallel tool responses, and passed the primary provider model name when falling back to Gemini.",
+        "timestamp": "2026-12-21T04:45:23.058Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "f2801ffd-4c15-4647-b502-e5ba6939b231",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/agent/agent-llm.service.ts",
+        "agentThought": "fix",
+        "description": "Added optional thoughtSignature to AgentToolCall, preserved and echoed thoughtSignature in both native Gemini REST (with skip_thought_signature_validator sentinel for unsigned cross-provider history) and OpenAI-compatible extra_content.google.thought_signature, ignored thought:true response parts, merged consecutive tool responses into a single Gemini user turn, and fixed fallback model override for Gemini.",
+        "timestamp": "2026-12-21T04:45:23.067Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "2a19b388-5482-4dd2-8cd2-3d681e0a9629",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/agent/lio-agent.service.ts",
+        "agentThought": "bug",
+        "description": "Gemini returned HTTP 400 \"Please ensure that function call turn comes immediately after a user turn or after a function response turn.\" because LioAgentService pushed extra assistant text messages between toolCalls and tool responses during handoff/confirmation pauses, could leave orphaned toolCalls when abandoned, and AgentLlmService did not sanitize Gemini turn ordering.",
+        "timestamp": "2026-12-21T04:51:39.685Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "90c01469-0acd-4247-bc9c-e31f77ccece9",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/agent/lio-agent.service.ts",
+        "agentThought": "fix",
+        "description": "Stopped pushing intermediate assistant preview/handoff messages into session.messages while a tool call awaits confirmation or handoff, emitted cancellation tool responses when pending/pendingHandoff is abandoned, and aligned history slicing to start at a user message.",
+        "timestamp": "2026-12-21T04:51:39.701Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "bd0cb6b5-95d6-4313-8e9e-5ace7b1c7d1f",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/agent/agent-llm.service.ts",
+        "agentThought": "fix",
+        "description": "Extracted buildGeminiContents() in AgentLlmService to enforce strict Gemini turn ordering: drop leading non-user turns, drop orphaned functionCall/functionResponse turns, and merge consecutive same-role text turns (including model text before a functionCall).",
+        "timestamp": "2026-12-21T04:51:39.736Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "9727c4ed-27a9-4a3f-a4b1-ce4995ca6d3c",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/whatsapp-service/whatsapp-command.service.ts",
+        "agentThought": "bug",
+        "description": "WhatsApp webhook silently dropped self-chat messages (fromMe:true to own number), missed Evolution API v2.3.7 @lid JIDs via key.remoteJidAlt, did not filter group/non-messages.upsert events, swallowed sendMessage failures, and had no try/catch around LioAgentService.chat().",
+        "timestamp": "2026-12-21T04:58:13.919Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "3be65fba-cdf2-4029-822f-7089f05831e9",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/whatsapp-service/whatsapp-command.service.ts",
+        "agentThought": "fix",
+        "description": "Updated parseEvolutionWebhook to extract event, messageId, isGroup, isSelfChat and resolve @lid JIDs via key.remoteJidAlt; updated WhatsappCommandService to allow self-chat messages with 60s bot-echo prevention (messageId + outgoing text cache), filter groups and non-messages.upsert events, log incoming webhooks and send errors, and wrap agent.chat() in try/catch.",
+        "timestamp": "2026-12-21T04:58:13.931Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "ecb3f490-6df4-4dec-b838-c76303c81c84",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/browser/stagehand-browser.service.ts",
+        "agentThought": "decision",
+        "description": "Added automatic/explicit DOM scoping via Stagehand v4 locator and ignoreLocators in extract()/observe(), lowered MAX_FALLBACK_TEXT_CHARS to 8000, and added NVIDIA NIM ClientLLM support.",
+        "timestamp": "2026-12-21T05:06:08.111Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "435faa41-77ff-42f4-bb8b-e552cbeb0b53",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/agent/lio-agent.service.ts",
+        "agentThought": "decision",
+        "description": "Exposed optional CSS selector on browser_extract/browser_observe and added truncateToolResult() (8000 char cap) to prevent TPM overflow in session history.",
+        "timestamp": "2026-12-21T05:06:08.128Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "50c9a0e7-cba6-495c-90fe-108306dc04d8",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/mcp/lio-mcp.service.ts",
+        "agentThought": "decision",
+        "description": "Exposed optional CSS selector on lioapply_browser_extract and lioapply_browser_observe.",
+        "timestamp": "2026-12-21T05:06:08.140Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "1b7df9d6-64af-4873-92b3-5c450cd3ad90",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/classifier/providers/index.ts",
+        "agentThought": "decision",
+        "description": "Added NVIDIA NIM (nvidia) built-in OpenAI-compatible provider preset (https://integrate.api.nvidia.com/v1/chat/completions, NVIDIA_API_KEY, default model nvidia/nemotron-3.5-super-vl-120b-a12b) and wired it across agent, CLI, Stagehand, classifier, CV, and email sync.",
+        "timestamp": "2026-12-21T05:06:08.152Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "1cf5e8d3-cab8-4625-91d3-dc4aa5a8a062",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/cv/cv-webhook.parser.ts",
+        "agentThought": "fix",
+        "description": "Extended parseEvolutionWebhook with event, messageId, isGroup, isSelfChat, and @lid JID fallback via key.remoteJidAlt.",
+        "timestamp": "2026-12-21T05:06:08.171Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "b98ef629-a2c6-466a-b313-8d20375127c4",
+      "type": "code_change",
+      "data": {
+        "file": "src/utils/evolution.ts",
+        "agentThought": "bug",
+        "description": "registerEvolutionWebhook failed with fetch failed on host because getEvolutionBaseUrl() prioritized legacy evolutionApiUrl (https://evolution-api:8080) over EVOLUTION_API_URL and did not rewrite Docker-internal hostnames to localhost outside Docker.",
+        "timestamp": "2026-12-21T05:48:51.367Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "bb77f46e-6ed2-4890-8793-d0e1f95f2ae6",
+      "type": "code_change",
+      "data": {
+        "file": "src/utils/evolution.ts",
+        "agentThought": "fix",
+        "description": "Updated getEvolutionBaseUrl() and getEvolutionApiKey() to prefer standard EVOLUTION_API_URL/AUTHENTICATION_API_KEY env vars and added rewriteDockerEvolutionUrl() to rewrite evolution-api/evolution_api to localhost when running outside Docker.",
+        "timestamp": "2026-12-21T05:48:51.397Z"
+      }
+    },
+    {
+      "graphType": "Code",
+      "id": "56d48fb5-fdba-4a4a-9075-cbdc6cf89b28",
+      "type": "code_change",
+      "data": {
+        "file": "src/services/cv/cv-webhook.parser.ts",
+        "agentThought": "fix",
+        "description": "Updated parseEvolutionWebhook() to check both payload.sender and configured WHATSAPP_NUMBER for isSelfChat, with Brazilian 9th-digit phone normalization (55+DDD+optional 9+8 digits).",
+        "timestamp": "2026-12-21T05:51:42.992Z"
+      }
     }
   ],
   "edges": [
@@ -902,6 +1221,151 @@
     {
       "from": "7af0e003-74f7-4ca3-97a3-f480d3352290",
       "to": "run-bot.sh",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "b03ed3f9-3e87-441e-a7ab-00f30d45d385",
+      "to": "src/repositories/job-history.repository.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "d07583d7-d898-4ddd-981f-cd9f66be06ca",
+      "to": "src/utils/http.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "a704054f-8209-489a-a5e2-fa8ba5e996ba",
+      "to": "src/services/cv/cv-optimization.service.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "f321077b-830d-4a29-9809-4d8f81335404",
+      "to": "scripts/postinstall.js",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "4b4e8c61-2688-4d3d-a020-4266b7595cf1",
+      "to": "src/services/cv/cv-config.service.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "3bbdfc6a-30f7-4153-9af2-b4008be534ec",
+      "to": "src/utils/provider-fallback.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "6c40488c-ac15-4e6c-bc13-00e4fd5ba970",
+      "to": "src/services/cv/cv-llm.service.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "335568b9-ff33-476d-bb42-fcf0a8f25be5",
+      "to": "src/services/mcp/lio-mcp.service.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "8749421b-d63e-49c6-9bfa-be9adfd0e031",
+      "to": "src/services/cv/prompts/cv-ats.prompt.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "4ccc41a4-7f90-4468-90f4-35d1038f5e1f",
+      "to": "src/services/browser/stagehand-browser.service.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "dc5f96ea-cbe3-47a8-860d-23ee5b41fdf3",
+      "to": "src/services/browser/stagehand-browser.service.spec.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "f8c746e2-a331-4a8f-975b-206e30342ced",
+      "to": "src/services/browser/browser-handoff.service.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "60ef2ee4-39cb-4ace-ac47-e743e43e69d7",
+      "to": "src/services/browser/browser-handoff.service.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "410e0344-395a-46fb-a8fd-cb7d3a16aab6",
+      "to": "src/services/browser/stagehand-browser.service.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "06a2cd4f-57b5-4ba8-ac14-8a448e7916a7",
+      "to": "src/services/agent/agent-llm.service.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "f2801ffd-4c15-4647-b502-e5ba6939b231",
+      "to": "src/services/agent/agent-llm.service.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "2a19b388-5482-4dd2-8cd2-3d681e0a9629",
+      "to": "src/services/agent/lio-agent.service.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "90c01469-0acd-4247-bc9c-e31f77ccece9",
+      "to": "src/services/agent/lio-agent.service.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "bd0cb6b5-95d6-4313-8e9e-5ace7b1c7d1f",
+      "to": "src/services/agent/agent-llm.service.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "9727c4ed-27a9-4a3f-a4b1-ce4995ca6d3c",
+      "to": "src/services/whatsapp-service/whatsapp-command.service.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "3be65fba-cdf2-4029-822f-7089f05831e9",
+      "to": "src/services/whatsapp-service/whatsapp-command.service.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "ecb3f490-6df4-4dec-b838-c76303c81c84",
+      "to": "src/services/browser/stagehand-browser.service.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "435faa41-77ff-42f4-bb8b-e552cbeb0b53",
+      "to": "src/services/agent/lio-agent.service.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "50c9a0e7-cba6-495c-90fe-108306dc04d8",
+      "to": "src/services/mcp/lio-mcp.service.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "1b7df9d6-64af-4873-92b3-5c450cd3ad90",
+      "to": "src/services/classifier/providers/index.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "1cf5e8d3-cab8-4625-91d3-dc4aa5a8a062",
+      "to": "src/services/cv/cv-webhook.parser.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "b98ef629-a2c6-466a-b313-8d20375127c4",
+      "to": "src/utils/evolution.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "bb77f46e-6ed2-4890-8793-d0e1f95f2ae6",
+      "to": "src/utils/evolution.ts",
+      "type": "MODIFIES"
+    },
+    {
+      "from": "56d48fb5-fdba-4a4a-9075-cbdc6cf89b28",
+      "to": "src/services/cv/cv-webhook.parser.ts",
       "type": "MODIFIES"
     }
   ]

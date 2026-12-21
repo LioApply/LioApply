@@ -16,7 +16,7 @@ import { cleanList, nonEmpty } from '../../utils/text';
 import { preserveTranslatedDate } from '../../utils/cv';
 import { AllProvidersExhaustedError } from '../../utils/provider-fallback';
 
-const AUTO_ORDER = ['groq', 'gemini', 'openrouter'];
+const AUTO_ORDER = ['groq', 'gemini', 'openrouter', 'nvidia'];
 @Injectable()
 export class CvLlmService {
   private readonly logger = new Logger(CvLlmService.name);
@@ -139,7 +139,7 @@ export class CvLlmService {
         matched?.supportsChat === false)
     ) {
       throw new Error(
-        `Provider "${requested}" é apenas um classificador System-One e não suporta geração de currículo. Use groq, gemini, openrouter, ollama ou openai-compatible.`,
+        `Provider "${requested}" é apenas um classificador System-One e não suporta geração de currículo. Use groq, gemini, openrouter, nvidia, ollama ou openai-compatible.`,
       );
     }
 

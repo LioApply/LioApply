@@ -18,6 +18,12 @@ import { AgentLlmService } from './agent-llm.service';
 
 const MAX_AGENT_STEPS = 12;
 const MAX_HISTORY_MESSAGES = 30;
+const MAX_TOOL_RESULT_CHARS = 8000;
+
+function truncateToolResult(content: string): string {
+  if (content.length <= MAX_TOOL_RESULT_CHARS) return content;
+  return `${content.slice(0, MAX_TOOL_RESULT_CHARS)}\n... [truncado para economizar tokens; use browser_extract com selector CSS mais específico se precisar de outra seção]`;
+}
 
 interface AgentSessionState {
   messages: AgentMessage[];
@@ -70,6 +76,8 @@ export class LioAgentService {
     const session = this.getOrCreateSession(sessionId);
 
     if (session.pendingHandoff) {
+      const h = session.pendingHandoff;
+      session.pendingHandoff = undefined;
       const normalized = userMessage.trim().toLowerCase();
       const ready = [
         'pronto',
@@ -83,8 +91,6 @@ export class LioAgentService {
         'sim',
       ].includes(normalized);
       if (ready) {
-        const h = session.pendingHandoff;
-        session.pendingHandoff = undefined;
         const resumed = await this.browser.resumeAfterHandoff(
           h.handoffId,
           h.sessionId,
@@ -100,6 +106,15 @@ export class LioAgentService {
         });
         return this.runLoop(session);
       }
+      session.messages.push({
+        role: 'tool',
+        toolCallId: h.toolCallId,
+        name: h.toolName,
+        content: JSON.stringify({
+          handoffCancelled: true,
+          reason: 'Usuário enviou outra mensagem antes de concluir o handoff.',
+        }),
+      });
     }
 
     if (session.pending) {
@@ -110,9 +125,9 @@ export class LioAgentService {
       const cancelled = ['n', 'nao', 'não', 'no', 'cancelar', 'cancela'].includes(
         normalized,
       );
+      const pending = session.pending;
+      session.pending = undefined;
       if (confirmed || cancelled) {
-        const pending = session.pending;
-        session.pending = undefined;
         const output = confirmed
           ? await this.executeToolSafely(pending.toolName, pending.arguments)
           : JSON.stringify({ cancelled: true, reason: 'Cancelado pelo usuário.' });
@@ -120,11 +135,19 @@ export class LioAgentService {
           role: 'tool',
           toolCallId: pending.toolCallId,
           name: pending.toolName,
-          content: output,
+          content: truncateToolResult(output),
         });
         return this.runLoop(session);
       }
-      session.pending = undefined;
+      session.messages.push({
+        role: 'tool',
+        toolCallId: pending.toolCallId,
+        name: pending.toolName,
+        content: JSON.stringify({
+          cancelled: true,
+          reason: 'Usuário enviou outra mensagem.',
+        }),
+      });
     }
 
     session.messages.push({ role: 'user', content: userMessage });
@@ -137,7 +160,10 @@ export class LioAgentService {
 
     while (steps < MAX_AGENT_STEPS) {
       steps += 1;
-      const trimmedHistory = session.messages.slice(-MAX_HISTORY_MESSAGES);
+      const sliced = session.messages.slice(-MAX_HISTORY_MESSAGES);
+      const firstUserIdx = sliced.findIndex((m) => m.role === 'user');
+      const trimmedHistory =
+        firstUserIdx > 0 ? sliced.slice(firstUserIdx) : sliced;
       const turn = await this.llm.generateTurn(
         [{ role: 'system', content: systemPrompt }, ...trimmedHistory],
         this.listTools(),
@@ -164,7 +190,6 @@ export class LioAgentService {
             arguments: tc.arguments,
           };
           const preview = `Confirma executar **${tc.name}** com ${JSON.stringify(tc.arguments)}? (sim/não)`;
-          session.messages.push({ role: 'assistant', content: preview });
           return {
             reply: preview,
             steps,
@@ -191,7 +216,6 @@ export class LioAgentService {
               `• Assuma o controle do navegador aqui: ${parsed.handoffUrl}`,
               'Resolva a verificação/login, clique em **"Concluí — Devolver controle ao Lio"** e responda **`pronto`** aqui para eu continuar.',
             ].join('\n');
-            session.messages.push({ role: 'assistant', content: handoffMsg });
             return { reply: handoffMsg, steps };
           }
         } catch {
@@ -202,7 +226,7 @@ export class LioAgentService {
           role: 'tool',
           toolCallId: tc.id,
           name: tc.name,
-          content: result,
+          content: truncateToolResult(result),
         });
       }
     }
@@ -252,6 +276,7 @@ export class LioAgentService {
         ? 'ONBOARDING PENDENTE: Pergunte de forma objetiva quais cargos/stack/modalidade o usuário busca e peça seu currículo atual para estruturar e salvar via config_update (com onboarded: true) e cv_update. Ofereça também browser_safe_login se quiser logar no LinkedIn localmente.'
         : 'Use config_update/cv_update sempre que o usuário pedir para alterar preferências, sites ou currículo.',
       'NUNCA tente contornar CAPTCHA, 2FA ou login bloqueado. Para links de vagas, use browser_navigate + browser_extract antes de chamar optimize_cv.',
+      'O browser_extract limita automaticamente a extração ao container principal da página e ignora header/nav/footer/aside; passe um selector CSS opcional quando quiser focar em uma seção específica (ex.: lista de vagas ou descrição) para economizar tokens.',
       'Quando o usuário enviar um arquivo (via /import, @arquivo, read_local_file ou documento no WhatsApp), extraia fielmente os dados reais e métricas para o schema BaseCvData (name, headline, contact, summary, experience, projects, education, languages, technologies) sem inventar fatos. Se cvConfigurado=true, apresente um resumo curto e peça confirmação antes de sobrescrever via cv_update; sugira também atualizar profile/onboarded: true via config_update.',
       'Você pode ativar, pausar ou alterar o cron da busca agêntica automática (ex.: "0 9,18 * * *") e notificações no WhatsApp via config_update (campo schedule). O daemon recarrega o agendamento em tempo real.',
     ].join('\n');
@@ -356,12 +381,17 @@ export class LioAgentService {
         type: 'object',
         properties: {
           instruction: { type: 'string' },
+          selector: {
+            type: 'string',
+            description:
+              'Seletor CSS opcional para limitar a extração a um container específico (ex.: "main", ".jobs-search-results-list", "#job-details") e economizar tokens.',
+          },
           sessionId: { type: 'string' },
         },
         required: ['instruction'],
       },
       execute: async (args) =>
-        this.browser.extract(args.instruction, args.sessionId),
+        this.browser.extract(args.instruction, args.sessionId, args.selector),
     });
 
     this.registerTool({
@@ -371,11 +401,16 @@ export class LioAgentService {
         type: 'object',
         properties: {
           instruction: { type: 'string' },
+          selector: {
+            type: 'string',
+            description:
+              'Seletor CSS opcional para limitar a observação a um container específico.',
+          },
           sessionId: { type: 'string' },
         },
       },
       execute: async (args) =>
-        this.browser.observe(args.instruction, args.sessionId),
+        this.browser.observe(args.instruction, args.sessionId, args.selector),
     });
 
     this.registerTool({

@@ -39,6 +39,7 @@ const AUTO_PRIORITY: ClassifierProviderType[] = [
   'groq',
   'gemini',
   'openrouter',
+  'nvidia',
   'jev',
 ];
 const unconfiguredResult = (

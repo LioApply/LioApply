@@ -30,10 +30,13 @@ import {
   upsertEnvVars,
 } from './env-setup';
 import {
+  configureEvolutionWebhook,
   connectOrCreateEvolutionInstance,
   getContainerTailLogs,
   getEvolutionConnectionState,
+  isDaemonRunning,
   isEvolutionReachable,
+  resolveEvolutionWebhookUrl,
   resolveHostEvolutionUrl,
   startInfraContainers,
   waitForEvolutionReady,
@@ -45,7 +48,13 @@ import { createLineReader } from './ui/line-reader';
 import { createPrompts } from './ui/prompts';
 import { paint, sanitizeTerminalText, shouldUseColor } from './ui/text';
 
-const AGENT_PROVIDERS = ['groq', 'gemini', 'openrouter', 'ollama'] as const;
+const AGENT_PROVIDERS = [
+  'groq',
+  'gemini',
+  'openrouter',
+  'nvidia',
+  'ollama',
+] as const;
 type AgentProvider = (typeof AGENT_PROVIDERS)[number];
 
 interface ShellContext {
@@ -91,6 +100,39 @@ async function getAgent(ctx: ShellContext): Promise<LioAgentService> {
     );
   }
   return ctx.agent;
+}
+
+async function ensureInstanceWebhook(
+  env: Record<string, string>,
+  instanceName: string,
+  baseUrl: string,
+  apiKey: string,
+): Promise<void> {
+  const port = Number(env.PORT || process.env.PORT || 3000);
+  const webhookUrl = resolveEvolutionWebhookUrl(port, {
+    ...process.env,
+    ...env,
+  });
+  const res = await configureEvolutionWebhook(
+    baseUrl,
+    apiKey,
+    instanceName,
+    webhookUrl,
+  );
+  if (res.ok) {
+    print(
+      `🔗 Webhook configurado automaticamente na Evolution API (${instanceName}) -> ${webhookUrl}`,
+    );
+  } else {
+    print(
+      `⚠️ Não foi possível configurar o webhook automaticamente: ${sanitizeTerminalText(res.error ?? 'erro desconhecido')}`,
+    );
+  }
+  if (!(await isDaemonRunning(port))) {
+    print(
+      '💡 Para o agente responder no WhatsApp, inicie o daemon com: lioapply start',
+    );
+  }
 }
 
 async function handleUpCommand(ctx: ShellContext): Promise<void> {
@@ -139,6 +181,14 @@ async function handleUpCommand(ctx: ShellContext): Promise<void> {
       print('-------------------------------------');
     }
     print('💡 Acompanhe com: docker logs -f evolution_api');
+    return;
+  }
+
+  const env = readEnvFile(envPath);
+  const apiKey = env.AUTHENTICATION_API_KEY || env.apiKey || '';
+  const instanceName = env.INSTANCE_NAME || '';
+  if (apiKey && instanceName) {
+    await ensureInstanceWebhook(env, instanceName, evolutionUrl, apiKey);
   }
 }
 
@@ -320,6 +370,7 @@ async function handleWhatsappInstanceCommand(ctx: ShellContext): Promise<void> {
   );
   if (status.state === 'open') {
     print(`✅ Instância "${instanceName}" conectada e pronta!`);
+    await ensureInstanceWebhook(env, instanceName, baseUrl, apiKey);
     return;
   }
   if (status.error) {
@@ -362,6 +413,7 @@ async function handleWhatsappInstanceCommand(ctx: ShellContext): Promise<void> {
   print(
     `💡 Você também pode escanear o QR pelo painel da Evolution API em ${baseUrl.replace(/\/+$/, '')}/manager`,
   );
+  await ensureInstanceWebhook(env, instanceName, baseUrl, apiKey);
 }
 
 async function handleSearchCommand(ctx: ShellContext): Promise<void> {

@@ -305,3 +305,88 @@ export async function connectOrCreateEvolutionInstance(
     qrCode: body.code || body.qrcode?.code,
   };
 }
+
+/** Detects the host gateway IP of a Docker container network (e.g. `172.19.0.1` for `evolution-net`). */
+export function resolveDockerGatewayIp(
+  containerName = 'evolution_api',
+): string | null {
+  const res = spawnSync(
+    'docker',
+    [
+      'inspect',
+      '-f',
+      '{{range .NetworkSettings.Networks}}{{.Gateway}} {{end}}',
+      containerName,
+    ],
+    { encoding: 'utf8', timeout: 2000 },
+  );
+  if (res.error || res.status !== 0) return null;
+  const candidate = (res.stdout || '')
+    .trim()
+    .split(/\s+/)
+    .find((token) => /^\d+\.\d+\.\d+\.\d+$/.test(token));
+  return candidate || null;
+}
+
+/** Resolves the Evolution API webhook URL using `WEBHOOK_PUBLIC_URL`, `WEBHOOK_HOST_IP`, detected Docker gateway, or `172.17.0.1`. */
+export function resolveEvolutionWebhookUrl(
+  port: number,
+  env: Record<string, string | undefined> = process.env,
+  gatewayIp?: string | null,
+): string {
+  const explicitPublic = (env.WEBHOOK_PUBLIC_URL || '').trim();
+  const hostIp =
+    (env.WEBHOOK_HOST_IP || '').trim() ||
+    (gatewayIp !== undefined ? gatewayIp : resolveDockerGatewayIp()) ||
+    '172.17.0.1';
+  const baseUrl = explicitPublic || `http://${hostIp}:${port}/webhook/evolution`;
+  const webhookSecret = (
+    env.WEBHOOK_SECRET ||
+    env.EVOLUTION_WEBHOOK_SECRET ||
+    ''
+  ).trim();
+  if (webhookSecret && !baseUrl.includes('secret=')) {
+    return `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}secret=${encodeURIComponent(webhookSecret)}`;
+  }
+  return baseUrl;
+}
+
+/** Configures the `MESSAGES_UPSERT` webhook on an Evolution API instance. */
+export async function configureEvolutionWebhook(
+  baseUrl: string,
+  apiKey: string,
+  instanceName: string,
+  webhookUrl: string,
+): Promise<{ ok: boolean; webhookUrl: string; error?: string }> {
+  const endpoint = `${baseUrl.replace(/\/+$/, '')}/webhook/set/${encodeURIComponent(instanceName)}`;
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { apikey: apiKey, 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(10000),
+      body: JSON.stringify({
+        webhook: {
+          enabled: true,
+          url: webhookUrl,
+          byEvents: false,
+          base64: false,
+          events: ['MESSAGES_UPSERT'],
+        },
+      }),
+    });
+    if (response.ok) {
+      return { ok: true, webhookUrl };
+    }
+    return {
+      ok: false,
+      webhookUrl,
+      error: `HTTP ${response.status}: ${await response.text()}`,
+    };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      webhookUrl,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}

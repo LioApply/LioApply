@@ -48,6 +48,32 @@ export function parseWhatsappBotCommand(
   return { type: /^a/i.test(m[1]) ? 'applied' : 'skip', jobId: Number(m[2]) };
 }
 
+function extractPhoneFromJid(jid: string): string | undefined {
+  const value = jid.trim();
+  if (!value) return undefined;
+  if (value.endsWith('@s.whatsapp.net')) {
+    return value.split('@')[0]?.replace(/\D/g, '') || undefined;
+  }
+  if (/^\+?\d+$/.test(value)) {
+    return value.replace(/\D/g, '') || undefined;
+  }
+  return undefined;
+}
+
+function normalizeBrPhone(digits: string): string {
+  if (digits.length === 13 && digits.startsWith('55') && digits[4] === '9') {
+    return digits.slice(0, 4) + digits.slice(5);
+  }
+  return digits;
+}
+
+function samePhoneNumber(a?: string, b?: string): boolean {
+  const cleanA = (a || '').replace(/\D/g, '');
+  const cleanB = (b || '').replace(/\D/g, '');
+  if (!cleanA || !cleanB) return false;
+  return cleanA === cleanB || normalizeBrPhone(cleanA) === normalizeBrPhone(cleanB);
+}
+
 /** Normalizes the different Evolution API webhook payload shapes into a flat structure. */
 export function parseEvolutionWebhook(
   payload: Record<string, unknown>,
@@ -61,7 +87,28 @@ export function parseEvolutionWebhook(
     string,
     any
   >;
-  const remoteJid = String(eventData?.key?.remoteJid || payload?.number || '');
+  const rawRemoteJid = String(
+    eventData?.key?.remoteJid || payload?.number || '',
+  );
+  const remoteJidAlt = String(eventData?.key?.remoteJidAlt || '');
+  const senderJid = String(payload?.sender || '');
+  const event = payload?.event ? String(payload.event) : undefined;
+  const messageId = eventData?.key?.id ? String(eventData.key.id) : undefined;
+  const isGroup =
+    rawRemoteJid.endsWith('@g.us') ||
+    rawRemoteJid.endsWith('@broadcast') ||
+    rawRemoteJid === 'status@broadcast';
+
+  const senderNumber =
+    extractPhoneFromJid(rawRemoteJid) || extractPhoneFromJid(remoteJidAlt);
+  const instanceOwner = extractPhoneFromJid(senderJid);
+  const configuredOwner =
+    (process.env.WHATSAPP_NUMBER || '').replace(/\D/g, '') || undefined;
+  const isSelfChat =
+    !isGroup &&
+    (samePhoneNumber(senderNumber, instanceOwner) ||
+      samePhoneNumber(senderNumber, configuredOwner) ||
+      Boolean(rawRemoteJid && senderJid && rawRemoteJid === senderJid));
 
   const docMsg = (msg?.documentMessage ||
     msg?.documentWithCaptionMessage?.message?.documentMessage) as
@@ -88,11 +135,13 @@ export function parseEvolutionWebhook(
     : undefined;
 
   return {
+    ...(event ? { event } : {}),
+    ...(messageId ? { messageId } : {}),
     fromMe: eventData?.key?.fromMe === true,
+    isGroup,
+    isSelfChat,
     text,
-    senderNumber: remoteJid.endsWith('@s.whatsapp.net')
-      ? remoteJid.split('@')[0]?.replace(/\D/g, '') || undefined
-      : undefined,
+    senderNumber,
     instance: payload?.instance ? String(payload.instance) : undefined,
     ...(document ? { document } : {}),
   };

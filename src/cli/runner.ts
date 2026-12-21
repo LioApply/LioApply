@@ -11,6 +11,10 @@ import { LioMcpService } from '../services/mcp/lio-mcp.service';
 import { TaskService } from '../services/task-service/task-service.service';
 import { getEvolutionApiKey, getEvolutionBaseUrl } from '../utils/evolution';
 import { HttpValidationPipe } from '../utils/http-security';
+import {
+  configureEvolutionWebhook,
+  resolveEvolutionWebhookUrl,
+} from './infra';
 
 /** Writes NestJS logs strictly to stderr so stdout stays clean for JSON-RPC 2.0 MCP traffic. */
 function createStderrLogger(): LoggerService {
@@ -52,47 +56,20 @@ async function registerEvolutionWebhook(
     return;
   }
 
-  const baseWebhookUrl =
-    process.env.WEBHOOK_PUBLIC_URL ||
-    `http://${process.env.WEBHOOK_HOST_IP || '172.17.0.1'}:${port}/webhook/evolution`;
-  const webhookSecret = (
-    process.env.WEBHOOK_SECRET ||
-    process.env.EVOLUTION_WEBHOOK_SECRET ||
-    ''
-  ).trim();
-  const webhookUrl =
-    webhookSecret && !baseWebhookUrl.includes('secret=')
-      ? `${baseWebhookUrl}${baseWebhookUrl.includes('?') ? '&' : '?'}secret=${encodeURIComponent(webhookSecret)}`
-      : baseWebhookUrl;
-
-  try {
-    const response = await fetch(`${baseUrl}/webhook/set/${instanceName}`, {
-      method: 'POST',
-      headers: { apikey: apiKey, 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(10000),
-      body: JSON.stringify({
-        webhook: {
-          enabled: true,
-          url: webhookUrl,
-          byEvents: false,
-          base64: false,
-          events: ['MESSAGES_UPSERT'],
-        },
-      }),
-    });
-    if (response.ok) {
-      logger.log(
-        `🔗 Webhook registrado automaticamente na Evolution API (${instanceName}) -> ${webhookUrl}`,
-      );
-    } else {
-      logger.warn(
-        `⚠️ Evolution API retornou status ${response.status} ao registrar webhook: ${await response.text()}`,
-      );
-    }
-  } catch (err: unknown) {
-    const errMessage = err instanceof Error ? err.message : String(err);
+  const webhookUrl = resolveEvolutionWebhookUrl(port);
+  const res = await configureEvolutionWebhook(
+    baseUrl,
+    apiKey,
+    instanceName,
+    webhookUrl,
+  );
+  if (res.ok) {
+    logger.log(
+      `🔗 Webhook registrado automaticamente na Evolution API (${instanceName}) -> ${webhookUrl}`,
+    );
+  } else {
     logger.warn(
-      `⚠️ Não foi possível registrar webhook na Evolution API (${errMessage}).`,
+      `⚠️ Não foi possível registrar webhook na Evolution API (${res.error}).`,
     );
   }
 }

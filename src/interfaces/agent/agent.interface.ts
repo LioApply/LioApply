@@ -2,6 +2,7 @@ export interface AgentToolCall {
   id: string;
   name: string;
   arguments: Record<string, any>;
+  thoughtSignature?: string;
 }
 
 export interface AgentMessage {

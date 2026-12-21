@@ -45,6 +45,16 @@ export const BUILTIN_PROVIDER_PRESETS: ProviderDefinition[] = [
     },
   },
   {
+    id: 'nvidia',
+    protocol: 'openai-compatible',
+    label: 'NVIDIA NIM',
+    baseUrl: 'https://integrate.api.nvidia.com/v1/chat/completions',
+    model: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    keyEnvs: ['NVIDIA_API_KEY'],
+    modelEnvs: ['NVIDIA_MODEL'],
+    requiresKey: true,
+  },
+  {
     id: 'ollama',
     protocol: 'openai-compatible',
     label: 'Local/OpenAI (ollama)',

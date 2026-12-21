@@ -146,4 +146,187 @@ describe('WhatsappService & WhatsappCommandService (#32)', () => {
       expect.objectContaining({ text: 'Li seu currículo João Dev!' }),
     );
   });
+
+  it('routes self-chat and @lid messages to LioAgentService while ignoring bot echoes and other fromMe chats', async () => {
+    const repo = new ApplicationRepository(path.join(tmpDir, 'apps.json'));
+    const tracking = new ApplicationTrackingService(repo);
+    const sendMessage = jest
+      .fn()
+      .mockResolvedValue({ key: { id: 'bot-msg-1' } });
+    const chat = jest.fn().mockResolvedValue({
+      reply: 'Buscando vagas agora!',
+      steps: 1,
+    });
+
+    const cmdService = new WhatsappCommandService(
+      tracking,
+      { sendMessage } as unknown as WhatsappService,
+      undefined,
+      { chat } as unknown as LioAgentService,
+    );
+
+    // Self-chat message (fromMe: true to own number) must activate the agent
+    const selfRes = await cmdService.handleWebhook({
+      event: 'messages.upsert',
+      instance: 'bot',
+      sender: '5511999999999@s.whatsapp.net',
+      data: {
+        key: {
+          id: 'user-msg-1',
+          remoteJid: '5511999999999@s.whatsapp.net',
+          fromMe: true,
+        },
+        message: { conversation: 'Busca vagas de Node.js' },
+      },
+    });
+    expect(selfRes).toEqual({ status: 'completed', command: 'agent', steps: 1 });
+    expect(chat).toHaveBeenCalledWith(
+      'wa:5511999999999',
+      'Busca vagas de Node.js',
+    );
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ text: 'Buscando vagas agora!' }),
+    );
+
+    // Bot reply echoed back by Evolution API must be ignored (no infinite loop)
+    const echoById = await cmdService.handleWebhook({
+      event: 'messages.upsert',
+      instance: 'bot',
+      sender: '5511999999999@s.whatsapp.net',
+      data: {
+        key: {
+          id: 'bot-msg-1',
+          remoteJid: '5511999999999@s.whatsapp.net',
+          fromMe: true,
+        },
+        message: { conversation: 'texto qualquer' },
+      },
+    });
+    expect(echoById).toEqual({ status: 'ignored', reason: 'botEcho' });
+
+    const echoByText = await cmdService.handleWebhook({
+      event: 'messages.upsert',
+      instance: 'bot',
+      sender: '5511999999999@s.whatsapp.net',
+      data: {
+        key: {
+          id: 'bot-msg-2',
+          remoteJid: '5511999999999@s.whatsapp.net',
+          fromMe: true,
+        },
+        message: { conversation: 'Buscando vagas agora!' },
+      },
+    });
+    expect(echoByText).toEqual({ status: 'ignored', reason: 'botEcho' });
+
+    // fromMe message to a DIFFERENT contact must still be ignored
+    const otherFromMe = await cmdService.handleWebhook({
+      event: 'messages.upsert',
+      instance: 'bot',
+      sender: '5511999999999@s.whatsapp.net',
+      data: {
+        key: {
+          id: 'other-1',
+          remoteJid: '5521888888888@s.whatsapp.net',
+          fromMe: true,
+        },
+        message: { conversation: 'oi amigo' },
+      },
+    });
+    expect(otherFromMe).toEqual({ status: 'ignored', reason: 'fromMe' });
+
+    // @lid JID resolved via key.remoteJidAlt
+    const lidRes = await cmdService.handleWebhook({
+      event: 'messages.upsert',
+      instance: 'bot',
+      data: {
+        key: {
+          id: 'lid-1',
+          remoteJid: '1234567890@lid',
+          remoteJidAlt: '5511777777777@s.whatsapp.net',
+          fromMe: false,
+        },
+        message: { conversation: 'Oi Lio' },
+      },
+    });
+    expect(lidRes).toEqual({ status: 'completed', command: 'agent', steps: 1 });
+    expect(chat).toHaveBeenCalledWith('wa:5511777777777', 'Oi Lio');
+  });
+
+  it('catches LioAgentService errors and replies with a friendly error message on WhatsApp', async () => {
+    const repo = new ApplicationRepository(path.join(tmpDir, 'apps.json'));
+    const tracking = new ApplicationTrackingService(repo);
+    const sendMessage = jest.fn().mockResolvedValue({});
+    const chat = jest.fn().mockRejectedValue(new Error('Provider timeout'));
+
+    const cmdService = new WhatsappCommandService(
+      tracking,
+      { sendMessage } as unknown as WhatsappService,
+      undefined,
+      { chat } as unknown as LioAgentService,
+    );
+
+    const res = await cmdService.handleWebhook({
+      event: 'messages.upsert',
+      instance: 'bot',
+      data: {
+        key: { remoteJid: '5511666666666@s.whatsapp.net', fromMe: false },
+        message: { conversation: 'Procura vagas' },
+      },
+    });
+
+    expect(res).toEqual({
+      status: 'error',
+      command: 'agent',
+      message: 'Provider timeout',
+    });
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: expect.stringContaining('Provider timeout'),
+      }),
+    );
+  });
+
+  it('recognizes fromMe messages sent to configured WHATSAPP_NUMBER even with Brazilian 9th-digit mismatch', async () => {
+    const prevNumber = process.env.WHATSAPP_NUMBER;
+    process.env.WHATSAPP_NUMBER = '5579981298777';
+
+    const repo = new ApplicationRepository(path.join(tmpDir, 'apps.json'));
+    const tracking = new ApplicationTrackingService(repo);
+    const sendMessage = jest
+      .fn()
+      .mockResolvedValue({ key: { id: 'bot-reply-9' } });
+    const chat = jest.fn().mockResolvedValue({
+      reply: 'Aqui está o resumo!',
+      steps: 1,
+    });
+
+    const cmdService = new WhatsappCommandService(
+      tracking,
+      { sendMessage } as unknown as WhatsappService,
+      undefined,
+      { chat } as unknown as LioAgentService,
+    );
+
+    try {
+      const res = await cmdService.handleWebhook({
+        event: 'messages.upsert',
+        instance: 'teste',
+        sender: '557988043018@s.whatsapp.net',
+        data: {
+          key: {
+            id: 'user-9th-1',
+            remoteJid: '557981298777@s.whatsapp.net',
+            fromMe: true,
+          },
+          message: { conversation: '/board' },
+        },
+      });
+      expect(res).toEqual({ status: 'completed', command: 'agent', steps: 1 });
+      expect(chat).toHaveBeenCalledWith('wa:557981298777', '/board');
+    } finally {
+      if (prevNumber === undefined) delete process.env.WHATSAPP_NUMBER;
+      else process.env.WHATSAPP_NUMBER = prevNumber;
+    }
+  });
 });

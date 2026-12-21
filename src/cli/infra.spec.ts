@@ -1,4 +1,10 @@
-import { resolveHostEvolutionUrl, resolvePostgresTarget } from './infra';
+import { getEvolutionBaseUrl } from '../utils/evolution';
+import {
+  configureEvolutionWebhook,
+  resolveEvolutionWebhookUrl,
+  resolveHostEvolutionUrl,
+  resolvePostgresTarget,
+} from './infra';
 
 describe('CLI infra host resolution', () => {
   const originalEnv = process.env;
@@ -63,6 +69,90 @@ describe('CLI infra host resolution', () => {
         host: 'postgres',
         port: 5432,
       });
+    });
+  });
+
+  describe('resolveEvolutionWebhookUrl', () => {
+    it('uses WEBHOOK_PUBLIC_URL and appends WEBHOOK_SECRET when missing', () => {
+      expect(
+        resolveEvolutionWebhookUrl(3000, {
+          WEBHOOK_PUBLIC_URL: 'https://bot.example.com/webhook/evolution',
+          WEBHOOK_SECRET: 's3cr3t',
+        }),
+      ).toBe('https://bot.example.com/webhook/evolution?secret=s3cr3t');
+    });
+
+    it('prefers WEBHOOK_HOST_IP over detected gateway IP', () => {
+      expect(
+        resolveEvolutionWebhookUrl(
+          3005,
+          { WEBHOOK_HOST_IP: '10.0.0.5' },
+          '172.19.0.1',
+        ),
+      ).toBe('http://10.0.0.5:3005/webhook/evolution');
+    });
+
+    it('uses detected Docker gateway IP when WEBHOOK_HOST_IP is unset', () => {
+      expect(resolveEvolutionWebhookUrl(3000, {}, '172.19.0.1')).toBe(
+        'http://172.19.0.1:3000/webhook/evolution',
+      );
+    });
+
+    it('falls back to 172.17.0.1 when no gateway IP is detected', () => {
+      expect(resolveEvolutionWebhookUrl(3000, {}, null)).toBe(
+        'http://172.17.0.1:3000/webhook/evolution',
+      );
+    });
+  });
+
+  describe('configureEvolutionWebhook', () => {
+    it('posts MESSAGES_UPSERT webhook payload to Evolution API', async () => {
+      const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        text: async () => '{}',
+      } as any);
+
+      try {
+        const res = await configureEvolutionWebhook(
+          'http://localhost:8080/',
+          'evo-key',
+          'my instance',
+          'http://172.19.0.1:3000/webhook/evolution',
+        );
+        expect(res).toEqual({
+          ok: true,
+          webhookUrl: 'http://172.19.0.1:3000/webhook/evolution',
+        });
+        expect(fetchSpy).toHaveBeenCalledWith(
+          'http://localhost:8080/webhook/set/my%20instance',
+          expect.objectContaining({
+            method: 'POST',
+            headers: {
+              apikey: 'evo-key',
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              webhook: {
+                enabled: true,
+                url: 'http://172.19.0.1:3000/webhook/evolution',
+                byEvents: false,
+                base64: false,
+                events: ['MESSAGES_UPSERT'],
+              },
+            }),
+          }),
+        );
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+  });
+
+  describe('getEvolutionBaseUrl', () => {
+    it('prefers EVOLUTION_API_URL over legacy evolutionApiUrl and rewrites Docker hostname on host', () => {
+      process.env.EVOLUTION_API_URL = 'http://evolution-api:8080';
+      process.env.evolutionApiUrl = 'https://evolution-api:8080';
+      expect(getEvolutionBaseUrl()).toBe('http://localhost:8080');
     });
   });
 });

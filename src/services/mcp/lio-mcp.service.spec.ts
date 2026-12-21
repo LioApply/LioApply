@@ -329,6 +329,26 @@ describe('LioMcpService', () => {
     expect(mockBrowser.closeSession).toHaveBeenCalledWith('s1');
   });
 
+  it('forwards optional selector for lioapply_browser_extract and lioapply_browser_observe', async () => {
+    await service.callTool('lioapply_browser_extract', {
+      instruction: 'extraia vagas',
+      sessionId: 's1',
+      selector: '.jobs-search-results-list',
+    });
+    await service.callTool('lioapply_browser_observe', {
+      instruction: 'botões',
+      sessionId: 's1',
+      selector: 'main',
+    });
+
+    expect(mockBrowser.extract).toHaveBeenCalledWith(
+      'extraia vagas',
+      's1',
+      '.jobs-search-results-list',
+    );
+    expect(mockBrowser.observe).toHaveBeenCalledWith('botões', 's1', 'main');
+  });
+
   it('optimizes CV and saves the generated PDF inside resultsDir', async () => {
     const res = (await service.callTool('lioapply_optimize_cv', {
       title: 'Dev Node.js',
