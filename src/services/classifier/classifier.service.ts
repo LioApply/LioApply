@@ -76,16 +76,19 @@ export class ClassifierService implements OnModuleInit {
     this.lastExhaustedError = null;
 
     const yaml = this.configService?.getClassifierConfig?.();
-    let homeAi: LioAgentConfig['ai'] | undefined;
+    let homeCfg: LioAgentConfig | undefined;
     try {
-      homeAi = this.homeService?.readConfig?.()?.ai;
+      homeCfg = this.homeService?.readConfig?.();
     } catch {
-      homeAi = undefined;
+      homeCfg = undefined;
     }
+    const homeClassifier = homeCfg?.classifier;
+    const homeAi = homeCfg?.ai;
     const requested = (
       override?.provider ||
       process.env.CLASSIFIER_PROVIDER ||
       yaml?.provider ||
+      homeClassifier?.provider ||
       homeAi?.provider ||
       'auto'
     )
@@ -103,6 +106,12 @@ export class ClassifierService implements OnModuleInit {
       return;
     }
 
+    const homeModel =
+      homeClassifier?.provider === id
+        ? homeClassifier.model
+        : !homeClassifier?.provider && homeAi?.provider === id
+          ? homeAi.model
+          : undefined;
     const resolution = provider.createClient({
       provider: id,
       apiKey: override?.apiKey || process.env.CLASSIFIER_API_KEY,
@@ -110,7 +119,7 @@ export class ClassifierService implements OnModuleInit {
         override?.model ||
         process.env.CLASSIFIER_MODEL ||
         yaml?.model ||
-        homeAi?.model,
+        homeModel,
       baseUrl:
         override?.baseUrl || process.env.CLASSIFIER_BASE_URL || yaml?.baseUrl,
     });
@@ -120,7 +129,13 @@ export class ClassifierService implements OnModuleInit {
     this.activeProviderName = resolution.name;
     this.resolutions = [
       resolution,
-      ...this.buildFallbackResolutions(id, yaml, override, homeAi),
+      ...this.buildFallbackResolutions(
+        id,
+        yaml,
+        override,
+        homeAi,
+        homeClassifier,
+      ),
     ];
     const fallbackNames = this.resolutions.slice(1).map((r) => r.name);
     const fallbackSuffix =
@@ -137,12 +152,16 @@ export class ClassifierService implements OnModuleInit {
     yaml?: Partial<ClassifierProviderConfig>,
     override?: Partial<ClassifierProviderConfig>,
     homeAi?: LioAgentConfig['ai'],
+    homeClassifier?: LioAgentConfig['classifier'],
   ): ClassifierResolution[] {
     const envFallbacks = process.env.CLASSIFIER_FALLBACK_PROVIDERS
       ? csv(process.env.CLASSIFIER_FALLBACK_PROVIDERS)
       : undefined;
-    const homeFallbacks = Array.isArray(homeAi?.fallbackProviders)
-      ? homeAi.fallbackProviders
+    const rawHomeFallbacks = homeClassifier?.fallbackProviders?.length
+      ? homeClassifier.fallbackProviders
+      : homeAi?.fallbackProviders;
+    const homeFallbacks = Array.isArray(rawHomeFallbacks)
+      ? rawHomeFallbacks
           .map((p) => String(p).trim().toLowerCase())
           .filter(Boolean)
       : undefined;

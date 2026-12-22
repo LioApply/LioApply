@@ -1,4 +1,6 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import * as fs from 'fs';
+import * as path from 'path';
 import { LioApplyHomeService } from '../../config/lioapply-home.service';
 import {
   AgentMessage,
@@ -276,7 +278,7 @@ export class LioAgentService {
         ? 'ONBOARDING PENDENTE: Pergunte de forma objetiva quais cargos/stack/modalidade o usuário busca e peça seu currículo atual para estruturar e salvar via config_update (com onboarded: true) e cv_update. Ofereça também browser_safe_login se quiser logar no LinkedIn localmente.'
         : 'Use config_update/cv_update sempre que o usuário pedir para alterar preferências, sites ou currículo.',
       'NUNCA tente contornar CAPTCHA, 2FA ou login bloqueado. Para links de vagas, use browser_navigate + browser_extract antes de chamar optimize_cv.',
-      'O browser_extract limita automaticamente a extração ao container principal da página e ignora header/nav/footer/aside; passe um selector CSS opcional quando quiser focar em uma seção específica (ex.: lista de vagas ou descrição) para economizar tokens.',
+      'O browser_extract usa extração limpa rápida do DOM (0 tokens no browser) por padrão, ignorando header/nav/footer/aside/modais; passe selector CSS opcional para focar em uma seção específica ou mode: "llm" apenas quando precisar de extração estruturada extra via Stagehand.',
       'Quando o usuário enviar um arquivo (via /import, @arquivo, read_local_file ou documento no WhatsApp), extraia fielmente os dados reais e métricas para o schema BaseCvData (name, headline, contact, summary, experience, projects, education, languages, technologies) sem inventar fatos. Se cvConfigurado=true, apresente um resumo curto e peça confirmação antes de sobrescrever via cv_update; sugira também atualizar profile/onboarded: true via config_update.',
       'Você pode ativar, pausar ou alterar o cron da busca agêntica automática (ex.: "0 9,18 * * *") e notificações no WhatsApp via config_update (campo schedule). O daemon recarrega o agendamento em tempo real.',
     ].join('\n');
@@ -376,7 +378,8 @@ export class LioAgentService {
 
     this.registerTool({
       name: 'browser_extract',
-      description: 'Extrai dados estruturados da página atual via Stagehand.',
+      description:
+        'Extrai texto e links limpos (mode="fast", padrão, 0 tokens no Stagehand) ou dados estruturados via LLM (mode="llm").',
       parameters: {
         type: 'object',
         properties: {
@@ -386,12 +389,29 @@ export class LioAgentService {
             description:
               'Seletor CSS opcional para limitar a extração a um container específico (ex.: "main", ".jobs-search-results-list", "#job-details") e economizar tokens.',
           },
+          mode: {
+            type: 'string',
+            enum: ['fast', 'llm'],
+            description:
+              'fast (padrão, extração limpa do DOM com 0 tokens no browser) ou llm (extração via LLM do Stagehand).',
+          },
           sessionId: { type: 'string' },
         },
         required: ['instruction'],
       },
       execute: async (args) =>
-        this.browser.extract(args.instruction, args.sessionId, args.selector),
+        args.mode
+          ? this.browser.extract(
+              args.instruction,
+              args.sessionId,
+              args.selector,
+              args.mode,
+            )
+          : this.browser.extract(
+              args.instruction,
+              args.sessionId,
+              args.selector,
+            ),
     });
 
     this.registerTool({
@@ -488,8 +508,12 @@ export class LioAgentService {
           company: args.company ? String(args.company) : undefined,
           description: String(args.description || ''),
         });
+        const { resultsDir } = this.homeService.ensureInitialized();
+        const filePath = path.join(resultsDir, res.fileName);
+        fs.writeFileSync(filePath, res.pdfBuffer);
         return {
           fileName: res.fileName,
+          filePath,
           pdfSizeBytes: res.pdfBuffer.length,
           evaluation: res.evaluation,
         };

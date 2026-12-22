@@ -3,12 +3,18 @@ import * as path from 'node:path';
 import * as QRCode from 'qrcode';
 import { LioApplyHomeService } from '../config/lioapply-home.service';
 import {
+  AgentAiProvider,
+  AgentClassifierProvider,
+  AgentCvProvider,
+} from '../interfaces/agent-config/agent-config.interface';
+import {
   ShellCommandName,
   ShellLineReader,
   ShellPrompts,
 } from '../interfaces/cli/cli.interface';
 import type { LioAgentService } from '../services/agent/lio-agent.service';
 import type { StagehandBrowserService } from '../services/browser/stagehand-browser.service';
+import type { ClassifierService } from '../services/classifier/classifier.service';
 import { BUILTIN_PROVIDER_PRESETS } from '../services/classifier/providers';
 import {
   extractInlineFilePaths,
@@ -48,15 +54,6 @@ import { createLineReader } from './ui/line-reader';
 import { createPrompts } from './ui/prompts';
 import { paint, sanitizeTerminalText, shouldUseColor } from './ui/text';
 
-const AGENT_PROVIDERS = [
-  'groq',
-  'gemini',
-  'openrouter',
-  'nvidia',
-  'ollama',
-] as const;
-type AgentProvider = (typeof AGENT_PROVIDERS)[number];
-
 interface ShellContext {
   cwd: string;
   home: LioApplyHomeService;
@@ -64,6 +61,7 @@ interface ShellContext {
   prompts: ShellPrompts;
   agent?: LioAgentService;
   browser?: StagehandBrowserService;
+  classifier?: ClassifierService;
 }
 
 const print = (text: string) => process.stdout.write(`${text}\n`);
@@ -77,11 +75,13 @@ async function getBrowser(ctx: ShellContext): Promise<StagehandBrowserService> {
   if (!ctx.browser) {
     const { BrowserHandoffService } =
       await import('../services/browser/browser-handoff.service.js');
+    const { HandoffTunnelService } =
+      await import('../services/browser/handoff-tunnel.service.js');
     const { StagehandBrowserService } =
       await import('../services/browser/stagehand-browser.service.js');
     ctx.browser = new StagehandBrowserService(
       ctx.home,
-      new BrowserHandoffService(),
+      new BrowserHandoffService(new HandoffTunnelService(ctx.home)),
     );
   }
   return ctx.browser;
@@ -89,14 +89,57 @@ async function getBrowser(ctx: ShellContext): Promise<StagehandBrowserService> {
 
 async function getAgent(ctx: ShellContext): Promise<LioAgentService> {
   if (!ctx.agent) {
-    const { AgentLlmService } =
-      await import('../services/agent/agent-llm.service.js');
-    const { LioAgentService } =
-      await import('../services/agent/lio-agent.service.js');
+    const [
+      { AgentLlmService },
+      { LioAgentService },
+      { ClassifierService },
+      { createProviders },
+      { CvConfigService },
+      { CvLlmService },
+      { CvOptimizationService },
+      { JobPageMetadataService },
+      { TypstCompilerService },
+      { TypstTemplateService },
+    ] = await Promise.all([
+      import('../services/agent/agent-llm.service.js'),
+      import('../services/agent/lio-agent.service.js'),
+      import('../services/classifier/classifier.service.js'),
+      import('../services/classifier/providers/index.js'),
+      import('../services/cv/cv-config.service.js'),
+      import('../services/cv/cv-llm.service.js'),
+      import('../services/cv/cv-optimization.service.js'),
+      import('../services/cv/job-page-metadata.service.js'),
+      import('../services/cv/typst-compiler.service.js'),
+      import('../services/cv/typst-template.service.js'),
+    ]);
+
+    const providers = createProviders();
+    const cvConfigService = new CvConfigService(undefined, ctx.home);
+    const cvLlmService = new CvLlmService(cvConfigService, providers);
+    const classifierService = new ClassifierService(
+      undefined,
+      providers,
+      ctx.home,
+    );
+    classifierService.initializeProvider();
+    ctx.classifier = classifierService;
+
+    const cvService = new CvOptimizationService(
+      cvConfigService,
+      undefined as unknown as never,
+      cvLlmService,
+      classifierService,
+      new TypstTemplateService(),
+      new TypstCompilerService(),
+      undefined as unknown as never,
+      new JobPageMetadataService(),
+    );
+
     ctx.agent = new LioAgentService(
       ctx.home,
       new AgentLlmService(ctx.home),
       await getBrowser(ctx),
+      cvService,
     );
   }
   return ctx.agent;
@@ -197,9 +240,12 @@ async function handleProviderCommand(ctx: ShellContext): Promise<void> {
   const currentEnv = readEnvFile(envPath);
   const active = ctx.home.readConfig().ai.provider;
 
+  const chatPresets = BUILTIN_PROVIDER_PRESETS.filter(
+    (preset) => preset.supportsChat !== false,
+  );
   const chosen = await ctx.prompts.select(
-    `Selecione o provedor de IA (atual: ${active})`,
-    BUILTIN_PROVIDER_PRESETS.map((preset) => ({
+    `Selecione o provedor de IA para chat/agente (atual: ${active})`,
+    chatPresets.map((preset) => ({
       label: `${preset.id.padEnd(11)} ${preset.label}`,
       hint: `modelo padrão: ${preset.model}`,
       value: preset,
@@ -210,7 +256,7 @@ async function handleProviderCommand(ctx: ShellContext): Promise<void> {
     return;
   }
 
-  const updates: Record<string, string> = { CLASSIFIER_PROVIDER: chosen.id };
+  const updates: Record<string, string> = {};
   const primaryKeyEnv = chosen.keyEnvs?.[0];
 
   if (chosen.requiresKey && primaryKeyEnv) {
@@ -238,31 +284,286 @@ async function handleProviderCommand(ctx: ShellContext): Promise<void> {
   );
   // Always store the resolved model: keeping the previous one would send it to the wrong provider.
   const model = modelInput || chosen.model;
-  if (modelInput || currentEnv.CLASSIFIER_MODEL) {
-    updates.CLASSIFIER_MODEL = model;
+
+  const savedTo: string[] = [];
+  if (Object.keys(updates).length > 0) {
+    upsertEnvVars(envPath, updates);
+    savedTo.push(envPath);
+  }
+  ctx.home.updateConfig({
+    ai: {
+      ...ctx.home.readConfig().ai,
+      provider: chosen.id as AgentAiProvider,
+      model,
+    },
+  });
+  savedTo.push(ctx.home.getPaths().configFile);
+  ctx.classifier?.initializeProvider();
+  print(`✅ Provedor de IA "${chosen.id}" salvo em:`);
+  savedTo.forEach((file) => print(`   ${file}`));
+  print(
+    '💡 Para configurar todos os provedores (Agente, Classificador e Currículo), use /config.',
+  );
+}
+
+async function handleClassifierCommand(ctx: ShellContext): Promise<void> {
+  const envPath = path.join(ctx.cwd, '.env');
+  const currentEnv = readEnvFile(envPath);
+  const cfg = ctx.home.readConfig();
+  const active =
+    cfg.classifier?.provider ||
+    currentEnv.CLASSIFIER_PROVIDER ||
+    process.env.CLASSIFIER_PROVIDER ||
+    `auto (segue ${cfg.ai.provider})`;
+
+  const options: Array<{
+    label: string;
+    hint: string;
+    value: (typeof BUILTIN_PROVIDER_PRESETS)[number] | 'auto';
+  }> = [
+    ...BUILTIN_PROVIDER_PRESETS.map((preset) => {
+      const keyEnvs = preset.keyEnvs || [];
+      const hasKey =
+        !preset.requiresKey ||
+        keyEnvs.some((k) => Boolean(currentEnv[k] || process.env[k]));
+      const keyStatus = hasKey ? '✓ chave configurada' : `requer ${keyEnvs[0]}`;
+      return {
+        label: `${preset.id.padEnd(11)} ${preset.label}`,
+        hint: `modelo: ${preset.model} · ${keyStatus}`,
+        value: preset,
+      };
+    }),
+    {
+      label: 'auto        Detecção automática',
+      hint: 'usa o primeiro provedor com chave configurada',
+      value: 'auto',
+    },
+  ];
+  const chosen = await ctx.prompts.select(
+    `Selecione o classificador de vagas (atual: ${active})`,
+    options,
+  );
+  if (!chosen) {
+    print('Operação cancelada.');
+    return;
   }
 
-  upsertEnvVars(envPath, updates);
-  const savedTo = [
-    envPath,
-    updateJobsConfigClassifier(chosen.id, model, ctx.cwd),
-  ];
-  if ((AGENT_PROVIDERS as readonly string[]).includes(chosen.id)) {
-    ctx.home.updateConfig({
-      ai: {
-        ...ctx.home.readConfig().ai,
-        provider: chosen.id as AgentProvider,
-        model,
-      },
+  if (chosen === 'auto') {
+    upsertEnvVars(envPath, {
+      CLASSIFIER_PROVIDER: 'auto',
+      CLASSIFIER_MODEL: '',
     });
-    savedTo.push(ctx.home.getPaths().configFile);
-  } else {
-    print(
-      `ℹ️ "${chosen.id}" só classifica vagas; o chat continua usando ${active}.`,
+    delete process.env.CLASSIFIER_MODEL;
+    ctx.home.updateConfig({ classifier: { provider: 'auto' } });
+    const jobsConfigPath = updateJobsConfigClassifier('auto', '', ctx.cwd);
+    print('✅ Classificador configurado para detecção automática ("auto") em:');
+    [envPath, ctx.home.getPaths().configFile, jobsConfigPath].forEach((file) =>
+      print(`   ${file}`),
     );
+    return;
   }
-  print(`✅ Provedor "${chosen.id}" salvo em:`);
-  savedTo.forEach((file) => print(`   ${file}`));
+
+  const updates: Record<string, string> = { CLASSIFIER_PROVIDER: chosen.id };
+  const primaryKeyEnv = chosen.keyEnvs?.[0];
+
+  if (primaryKeyEnv) {
+    const existing = currentEnv[primaryKeyEnv] || process.env[primaryKeyEnv];
+    const hint = existing
+      ? ` (Enter para manter atual ****${existing.slice(-4)})`
+      : chosen.id === 'jev'
+        ? ' (opcional se usar endpoint local)'
+        : '';
+    const key = await ctx.prompts.password(`Informe ${primaryKeyEnv}${hint}`);
+    if (key) {
+      updates[primaryKeyEnv] = key;
+    } else if (!existing && chosen.requiresKey) {
+      print(
+        `⚠️ Nenhuma chave informada para ${primaryKeyEnv}. Você pode preencher depois no .env.`,
+      );
+    }
+  } else if (chosen.id === 'ollama') {
+    const url = await ctx.prompts.text(
+      `URL do Ollama (Enter para ${chosen.baseUrl})`,
+    );
+    if (url) updates.OLLAMA_BASE_URL = url;
+  }
+
+  const modelInput = await ctx.prompts.text(
+    `Modelo classificador (Enter para "${chosen.model}")`,
+  );
+  const model = modelInput || chosen.model;
+  updates.CLASSIFIER_MODEL = model;
+
+  upsertEnvVars(envPath, updates);
+  const jobsConfigPath = updateJobsConfigClassifier(chosen.id, model, ctx.cwd);
+  ctx.home.updateConfig({
+    classifier: {
+      provider: chosen.id as AgentClassifierProvider,
+      model,
+    },
+  });
+  ctx.classifier?.initializeProvider();
+
+  print(`✅ Classificador "${chosen.id}" (${model}) salvo em:`);
+  [envPath, ctx.home.getPaths().configFile, jobsConfigPath].forEach((file) =>
+    print(`   ${file}`),
+  );
+  print(`ℹ️ O provedor de chat/agente continua sendo "${cfg.ai.provider}".`);
+}
+
+async function handleCvProviderCommand(ctx: ShellContext): Promise<void> {
+  const envPath = path.join(ctx.cwd, '.env');
+  const currentEnv = readEnvFile(envPath);
+  const cfg = ctx.home.readConfig();
+  const active =
+    cfg.cv?.provider ||
+    currentEnv.CV_PROVIDER ||
+    process.env.CV_PROVIDER ||
+    `auto (segue ${cfg.ai.provider})`;
+
+  const chatPresets = BUILTIN_PROVIDER_PRESETS.filter(
+    (preset) => preset.supportsChat !== false,
+  );
+  const options: Array<{
+    label: string;
+    hint: string;
+    value: (typeof chatPresets)[number] | 'auto';
+  }> = [
+    ...chatPresets.map((preset) => {
+      const keyEnvs = preset.keyEnvs || [];
+      const hasKey =
+        !preset.requiresKey ||
+        keyEnvs.some((k) => Boolean(currentEnv[k] || process.env[k]));
+      const defaultModel = preset.chatModel || preset.model;
+      const keyStatus = hasKey ? '✓ chave configurada' : `requer ${keyEnvs[0]}`;
+      return {
+        label: `${preset.id.padEnd(11)} ${preset.label}`,
+        hint: `modelo: ${defaultModel} · ${keyStatus}`,
+        value: preset,
+      };
+    }),
+    {
+      label: 'auto        Detecção automática',
+      hint: 'usa o primeiro provedor LLM com chave configurada',
+      value: 'auto',
+    },
+  ];
+  const chosen = await ctx.prompts.select(
+    `Selecione o provedor de otimização de currículo (atual: ${active})`,
+    options,
+  );
+  if (!chosen) {
+    print('Operação cancelada.');
+    return;
+  }
+
+  if (chosen === 'auto') {
+    upsertEnvVars(envPath, { CV_PROVIDER: 'auto', CV_MODEL: '' });
+    delete process.env.CV_MODEL;
+    ctx.home.updateConfig({ cv: { provider: 'auto' } });
+    print(
+      '✅ Otimizador de currículo configurado para detecção automática ("auto") em:',
+    );
+    [envPath, ctx.home.getPaths().configFile].forEach((file) =>
+      print(`   ${file}`),
+    );
+    return;
+  }
+
+  const updates: Record<string, string> = { CV_PROVIDER: chosen.id };
+  const primaryKeyEnv = chosen.keyEnvs?.[0];
+
+  if (chosen.requiresKey && primaryKeyEnv) {
+    const existing = currentEnv[primaryKeyEnv] || process.env[primaryKeyEnv];
+    const hint = existing
+      ? ` (Enter para manter atual ****${existing.slice(-4)})`
+      : '';
+    const key = await ctx.prompts.password(`Informe ${primaryKeyEnv}${hint}`);
+    if (key) {
+      updates[primaryKeyEnv] = key;
+    } else if (!existing) {
+      print(
+        `⚠️ Nenhuma chave informada para ${primaryKeyEnv}. Você pode preencher depois no .env.`,
+      );
+    }
+  } else if (chosen.id === 'ollama') {
+    const url = await ctx.prompts.text(
+      `URL do Ollama (Enter para ${chosen.baseUrl})`,
+    );
+    if (url) updates.OLLAMA_BASE_URL = url;
+  }
+
+  const defaultModel = chosen.chatModel || chosen.model;
+  const modelInput = await ctx.prompts.text(
+    `Modelo para currículo (Enter para "${defaultModel}")`,
+  );
+  const model = modelInput || defaultModel;
+  updates.CV_MODEL = model;
+
+  upsertEnvVars(envPath, updates);
+  ctx.home.updateConfig({
+    cv: {
+      provider: chosen.id as AgentCvProvider,
+      model,
+    },
+  });
+
+  print(`✅ Otimizador de currículo "${chosen.id}" (${model}) salvo em:`);
+  [envPath, ctx.home.getPaths().configFile].forEach((file) =>
+    print(`   ${file}`),
+  );
+  print(`ℹ️ O provedor de chat/agente continua sendo "${cfg.ai.provider}".`);
+}
+
+async function handleConfigCommand(
+  ctx: ShellContext,
+  arg: string,
+): Promise<void> {
+  const section = arg.trim().toLowerCase();
+  if (/^(agent|agente|chat|ai|provider)$/.test(section)) {
+    return handleProviderCommand(ctx);
+  }
+  if (/^(classifier|classificador)$/.test(section)) {
+    return handleClassifierCommand(ctx);
+  }
+  if (/^(cv|curriculo|currículo)$/.test(section)) {
+    return handleCvProviderCommand(ctx);
+  }
+
+  const cfg = ctx.home.readConfig();
+  const clsActive =
+    cfg.classifier?.provider ||
+    process.env.CLASSIFIER_PROVIDER ||
+    `auto (segue ${cfg.ai.provider})`;
+  const cvActive =
+    cfg.cv?.provider ||
+    process.env.CV_PROVIDER ||
+    `auto (segue ${cfg.ai.provider})`;
+
+  const chosen = await ctx.prompts.select('O que deseja configurar?', [
+    {
+      label: 'Agente / Chat',
+      hint: `atual: ${cfg.ai.provider} / ${cfg.ai.model || 'padrão'}`,
+      value: 'agent' as const,
+    },
+    {
+      label: 'Classificador de Vagas',
+      hint: `atual: ${clsActive}`,
+      value: 'classifier' as const,
+    },
+    {
+      label: 'Otimização de Currículo (CV)',
+      hint: `atual: ${cvActive}`,
+      value: 'cv' as const,
+    },
+  ]);
+  if (!chosen) {
+    print('Operação cancelada.');
+    return;
+  }
+  if (chosen === 'agent') return handleProviderCommand(ctx);
+  if (chosen === 'classifier') return handleClassifierCommand(ctx);
+  return handleCvProviderCommand(ctx);
 }
 
 async function handleCvCommand(
@@ -533,7 +834,7 @@ const HANDLERS: Record<
   Exclude<ShellCommandName, '/exit'>,
   (ctx: ShellContext, arg: string) => Promise<void> | void
 > = {
-  '/provider': handleProviderCommand,
+  '/config': handleConfigCommand,
   '/cv': handleCvCommand,
   '/import': handleImportCommand,
   '/whatsapp_instance': handleWhatsappInstanceCommand,

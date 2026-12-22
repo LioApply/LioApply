@@ -39,7 +39,7 @@ export interface CliBannerOptions {
 }
 
 export type ShellCommandName =
-  | '/provider'
+  | '/config'
   | '/cv'
   | '/import'
   | '/whatsapp_instance'
@@ -85,6 +85,8 @@ export interface CliStatusSnapshot {
   provider: string;
   model: string;
   missingKey?: string;
+  classifier?: { provider: string; model: string; missingKey?: string };
+  cvProvider?: { provider: string; model: string; missingKey?: string };
   config: { path: string; state: 'ok' | 'invalid'; onboarded: boolean };
   cv: { path: string; exists: boolean };
   postgresUp: boolean;

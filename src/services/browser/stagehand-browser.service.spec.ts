@@ -425,4 +425,58 @@ describe('StagehandBrowserService', () => {
       else process.env.NVIDIA_API_KEY = prevKey;
     }
   });
+
+  it('uses zero-token fast DOM extraction by default when HTML has enough content, and falls back to LLM when mode="llm"', async () => {
+    const richHtml = `
+      <html><body>
+        <nav>Noise Menu</nav>
+        <main>
+          <h1>Vagas de Backend</h1>
+          <p>${'Engenheiro Node.js TypeScript NestJS Remoto CLT ou PJ. '.repeat(6)}</p>
+          <a href="/jobs/1">Node.js Backend Engineer</a>
+        </main>
+        <footer>Copyright</footer>
+      </body></html>
+    `;
+    const mockPage = {
+      url: jest.fn().mockResolvedValue('https://example.com/jobs'),
+      title: jest.fn().mockResolvedValue('Vagas'),
+      evaluate: jest.fn().mockImplementation((expr: string) => {
+        if (expr.includes('outerHTML')) return Promise.resolve(richHtml);
+        return Promise.resolve(0);
+      }),
+    };
+    const mockStagehand = {
+      browser: {
+        context: {
+          activePage: jest.fn().mockResolvedValue(mockPage),
+          pages: jest.fn().mockResolvedValue([mockPage]),
+        },
+      },
+      extract: jest.fn().mockResolvedValue({ data: { jobs: ['Node.js'] } }),
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+
+    jest
+      .spyOn(service as any, 'createStagehandInstance')
+      .mockResolvedValue({ stagehand: mockStagehand });
+
+    const fastRes = await service.extract('Extract jobs');
+    expect(fastRes.mode).toBe('fast');
+    expect(fastRes.scopedSelector).toBe('main');
+    expect(mockStagehand.extract).not.toHaveBeenCalled();
+    expect((fastRes.data as any).text).toContain('Vagas de Backend');
+    expect((fastRes.data as any).links).toEqual([
+      { text: 'Node.js Backend Engineer', href: 'https://example.com/jobs/1' },
+    ]);
+
+    const llmRes = await service.extract(
+      'Extract jobs',
+      fastRes.sessionId,
+      undefined,
+      'llm',
+    );
+    expect(llmRes.mode).toBe('llm');
+    expect(mockStagehand.extract).toHaveBeenCalledTimes(1);
+  });
 });

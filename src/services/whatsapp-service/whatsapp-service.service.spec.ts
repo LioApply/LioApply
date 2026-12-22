@@ -329,4 +329,76 @@ describe('WhatsappService & WhatsappCommandService (#32)', () => {
       else process.env.WHATSAPP_NUMBER = prevNumber;
     }
   });
+
+  it('ignores webhooks from other instances and drops cross-instance bot echoes even when fromMe is false', async () => {
+    const prevInstance = process.env.INSTANCE_NAME;
+    process.env.INSTANCE_NAME = 'teste';
+
+    const repo = new ApplicationRepository(path.join(tmpDir, 'apps.json'));
+    const tracking = new ApplicationTrackingService(repo);
+    const sendMessage = jest
+      .fn()
+      .mockResolvedValue({ key: { id: 'bot-msg-99' } });
+    const chat = jest.fn().mockResolvedValue({
+      reply: 'Resposta única do Lio',
+      steps: 1,
+    });
+
+    const cmdService = new WhatsappCommandService(
+      tracking,
+      { sendMessage } as unknown as WhatsappService,
+      undefined,
+      { chat } as unknown as LioAgentService,
+    );
+
+    try {
+      const otherInst = await cmdService.handleWebhook({
+        event: 'messages.upsert',
+        instance: 'Miniboss',
+        data: {
+          key: {
+            id: 'other-inst-1',
+            remoteJid: '557988043018@s.whatsapp.net',
+            fromMe: false,
+          },
+          message: { conversation: 'oi' },
+        },
+      });
+      expect(otherInst).toEqual({ status: 'ignored', reason: 'instance' });
+      expect(chat).not.toHaveBeenCalled();
+
+      const okRes = await cmdService.handleWebhook({
+        event: 'messages.upsert',
+        instance: 'teste',
+        data: {
+          key: {
+            id: 'u1',
+            remoteJid: '557981298777@s.whatsapp.net',
+            fromMe: false,
+          },
+          message: { conversation: 'oi lio' },
+        },
+      });
+      expect(okRes).toEqual({ status: 'completed', command: 'agent', steps: 1 });
+
+      // Bot reply coming back as fromMe: false from another chat/instance must still be dropped
+      const crossEcho = await cmdService.handleWebhook({
+        event: 'messages.upsert',
+        instance: 'teste',
+        data: {
+          key: {
+            id: 'cross-1',
+            remoteJid: '557981298777@s.whatsapp.net',
+            fromMe: false,
+          },
+          message: { conversation: 'Resposta única do Lio' },
+        },
+      });
+      expect(crossEcho).toEqual({ status: 'ignored', reason: 'botEcho' });
+      expect(chat).toHaveBeenCalledTimes(1);
+    } finally {
+      if (prevInstance === undefined) delete process.env.INSTANCE_NAME;
+      else process.env.INSTANCE_NAME = prevInstance;
+    }
+  });
 });

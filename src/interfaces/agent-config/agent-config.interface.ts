@@ -5,6 +5,9 @@ export type AgentAiProvider =
   | 'nvidia'
   | 'ollama';
 
+export type AgentClassifierProvider = AgentAiProvider | 'jev' | 'auto';
+export type AgentCvProvider = AgentAiProvider | 'auto';
+
 export interface AgentSourceConfig {
   id: string;
   name: string;
@@ -43,6 +46,16 @@ export interface LioAgentConfig {
     provider: AgentAiProvider;
     model?: string;
     fallbackProviders?: AgentAiProvider[];
+  };
+  classifier?: {
+    provider: AgentClassifierProvider;
+    model?: string;
+    fallbackProviders?: AgentClassifierProvider[];
+  };
+  cv?: {
+    provider: AgentCvProvider;
+    model?: string;
+    fallbackProviders?: AgentCvProvider[];
   };
   profile: AgentProfileConfig;
   sources: AgentSourceConfig[];

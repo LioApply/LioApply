@@ -51,7 +51,7 @@ describe('CLI status panel', () => {
     );
     expect(out).toContain('falta GROQ_API_KEY');
     expect(out).toContain('não vai disparar');
-    for (const hint of ['/provider', '/cv', '/up', 'lioapply start']) {
+    for (const hint of ['/config', '/cv', '/up', 'lioapply start']) {
       expect(out).toContain(`› ${hint.startsWith('/') ? hint : `"${hint}"`}`);
     }
   });
@@ -69,11 +69,18 @@ describe('CLI status panel', () => {
       expect(status).toMatchObject({
         provider: 'gemini',
         missingKey: 'GEMINI_API_KEY',
+        classifier: { provider: 'groq', missingKey: 'GROQ_API_KEY' },
+        cvProvider: { provider: 'gemini', missingKey: 'GEMINI_API_KEY' },
         postgresUp: false,
         evolutionUp: false,
         config: { state: 'ok' },
         daemon: { running: false },
       });
+      const rendered = renderStatus(status, false);
+      expect(rendered).toContain('Classificador');
+      expect(rendered).toContain('groq /');
+      expect(rendered).toContain('Otimizador CV');
+      expect(rendered).toContain('/config para configurar as chaves de IA');
 
       fs.writeFileSync(home.getPaths().configFile, 'ai: [unclosed');
       expect(

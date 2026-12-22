@@ -27,6 +27,7 @@ describe('LioMcpService', () => {
   let mockBrowser: Record<string, jest.Mock>;
   let mockClassifier: {
     getActiveProviderName: jest.Mock;
+    initializeProvider: jest.Mock;
     evaluateJobsBatch: jest.Mock;
   };
   let mockCvService: {
@@ -121,6 +122,7 @@ describe('LioMcpService', () => {
 
     mockClassifier = {
       getActiveProviderName: jest.fn().mockReturnValue('jev'),
+      initializeProvider: jest.fn(),
       evaluateJobsBatch: jest
         .fn()
         .mockResolvedValue([
@@ -411,5 +413,16 @@ describe('LioMcpService', () => {
     });
     expect(mockTracking.trackApplication).toHaveBeenCalled();
     expect(mockTracking.updateApplication).toHaveBeenCalled();
+  });
+
+  it('reloads classifier provider when lioapply_config_update changes classifier', async () => {
+    mockClassifier.initializeProvider.mockClear();
+    await service.callTool('lioapply_config_update', {
+      classifier: { provider: 'gemini', model: 'gemini-2.5-flash-lite' },
+    });
+    expect(mockHome.updateConfig).toHaveBeenCalledWith({
+      classifier: { provider: 'gemini', model: 'gemini-2.5-flash-lite' },
+    });
+    expect(mockClassifier.initializeProvider).toHaveBeenCalledTimes(1);
   });
 });

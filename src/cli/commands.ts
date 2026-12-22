@@ -6,11 +6,13 @@ import {
 /** Single source for dispatch, `/help` and Tab completion. */
 export const SHELL_COMMANDS: ShellCommandDefinition[] = [
   {
-    name: '/provider',
+    name: '/config',
+    aliases: ['/provider', '/classifier'],
     usages: [
       {
-        usage: '/provider',
-        description: 'Selecionar e configurar o provedor de IA',
+        usage: '/config',
+        description:
+          'Configurar provedores de IA (Agente, Classificador e Currículo)',
       },
     ],
   },

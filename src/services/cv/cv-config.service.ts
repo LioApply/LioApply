@@ -29,17 +29,34 @@ export class CvConfigService {
       yamlCv = undefined;
     }
 
-    let homeAi: LioAgentConfig['ai'] | undefined;
+    let homeCfg: LioAgentConfig | undefined;
     let homeCvFile: string | undefined;
     try {
-      homeAi = this.homeService?.readConfig?.()?.ai;
+      homeCfg = this.homeService?.readConfig?.();
       homeCvFile = this.homeService?.getPaths?.()?.cvFile;
     } catch {
-      homeAi = undefined;
+      homeCfg = undefined;
       homeCvFile = undefined;
     }
+    const homeCv = homeCfg?.cv;
+    const homeAi = homeCfg?.ai;
 
     const envProvider = process.env.CV_PROVIDER?.trim();
+    const provider = (
+      envProvider ||
+      yamlCv?.provider ||
+      homeCv?.provider ||
+      homeAi?.provider ||
+      'auto'
+    )
+      .trim()
+      .toLowerCase();
+    const homeModel =
+      homeCv?.provider === provider
+        ? homeCv.model
+        : !homeCv?.provider && homeAi?.provider === provider
+          ? homeAi.model
+          : undefined;
     const envFallbacks = process.env.CV_FALLBACK_PROVIDERS
       ? csv(process.env.CV_FALLBACK_PROVIDERS)
       : undefined;
@@ -48,8 +65,11 @@ export class CvConfigService {
           .map((p) => String(p).trim().toLowerCase())
           .filter(Boolean)
       : undefined;
-    const homeFallbacks = Array.isArray(homeAi?.fallbackProviders)
-      ? homeAi.fallbackProviders
+    const rawHomeFallbacks = homeCv?.fallbackProviders?.length
+      ? homeCv.fallbackProviders
+      : homeAi?.fallbackProviders;
+    const homeFallbacks = Array.isArray(rawHomeFallbacks)
+      ? rawHomeFallbacks
           .map((p) => String(p).trim().toLowerCase())
           .filter(Boolean)
       : undefined;
@@ -60,8 +80,8 @@ export class CvConfigService {
         : path.resolve(process.cwd(), 'cv.base.yaml');
 
     return {
-      provider: envProvider || yamlCv?.provider || homeAi?.provider || 'auto',
-      model: process.env.CV_MODEL?.trim() || yamlCv?.model || homeAi?.model,
+      provider,
+      model: process.env.CV_MODEL?.trim() || yamlCv?.model || homeModel,
       baseUrl: process.env.CV_BASE_URL?.trim() || yamlCv?.baseUrl,
       baseCvPath:
         process.env.CV_BASE_PATH || yamlCv?.baseCvPath || defaultBaseCvPath,

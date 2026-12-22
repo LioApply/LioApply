@@ -6,6 +6,7 @@ import { AppService } from './app.service';
 import { JobConfigService } from './config/job-config.service';
 import { LioApplyHomeService } from './config/lioapply-home.service';
 import { ApplicationsController } from './controllers/applications.controller';
+import { HandoffController } from './controllers/handoff.controller';
 import { ApplicationRepository } from './repositories/application.repository';
 import { JobHistoryRepository } from './repositories/job-history.repository';
 import { AgentLlmService } from './services/agent/agent-llm.service';
@@ -13,6 +14,7 @@ import { LioAgentService } from './services/agent/lio-agent.service';
 import { ApplicationTrackingService } from './services/applications/application-tracking.service';
 import { EmailSyncService } from './services/applications/email-sync.service';
 import { BrowserHandoffService } from './services/browser/browser-handoff.service';
+import { HandoffTunnelService } from './services/browser/handoff-tunnel.service';
 import { StagehandBrowserService } from './services/browser/stagehand-browser.service';
 import { ClassifierService } from './services/classifier/classifier.service';
 import {
@@ -35,7 +37,7 @@ import { JobDeduplicationService } from './utils/deduplication';
 
 @Module({
   imports: [ConfigModule.forRoot({ isGlobal: true }), ScheduleModule.forRoot()],
-  controllers: [AppController, ApplicationsController],
+  controllers: [AppController, ApplicationsController, HandoffController],
   providers: [
     AppService,
     JobConfigService,
@@ -86,6 +88,7 @@ import { JobDeduplicationService } from './utils/deduplication';
     ApplicationTrackingService,
     EmailSyncService,
     LioApplyHomeService,
+    HandoffTunnelService,
     BrowserHandoffService,
     StagehandBrowserService,
     AgentLlmService,

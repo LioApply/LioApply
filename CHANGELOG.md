@@ -5,15 +5,27 @@ All notable changes to **LioApply** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.5] - 2026-12-21
 
 ### Added
+- **Unified `/config` CLI Command (`src/cli/interactive.ts`, `commands.ts`, `status.ts`):** Configures **Agent / Chat**, **Job Classifier**, and **CV Optimization** providers independently across all available LLM providers (`groq`, `gemini`, `openrouter`, `nvidia`, `ollama`, plus `jev` for classification and `auto`), keeping `/provider` and `/classifier` as aliases and showing all three rows in the startup status panel.
+- **Separate `classifier` and `cv` Config in `~/.lioapply/config.yaml`:** `ClassifierService` and `CvConfigService` now prioritize `classifier.*` and `cv.*` over `ai.*` without leaking `ai.model` to another provider.
+- **On-Demand Cloudflare Quick Tunnel for Browser Handoff (`HandoffTunnelService`, `HandoffController`):** Opens temporary `https://*.trycloudflare.com` tunnels against an isolated ephemeral `127.0.0.1:0` server (exposing only `/handoff/:token/*`, never `/board` or `/webhook`), with automatic `cloudflared` download to `~/.lioapply/bin/cloudflared`, pre-installation in `Dockerfile`, automatic cleanup on release/TTL/shutdown, and `HANDOFF_PUBLIC_URL` / `HANDOFF_TUNNEL` overrides.
+- **NVIDIA NIM Provider (`nvidia`):** Added free NVIDIA NIM endpoint support across agent, classifier, CV optimization, and MCP.
+- **Zero-LLM Fast Browser Extraction (`mode: "fast"`):** Added `extractCleanPageSnapshot()` in `src/utils/browser-security.ts` plus `dismissSoftOverlays()` and `mode: 'fast' | 'llm'` in `StagehandBrowserService`, `LioAgentService`, and MCP `lioapply_browser_extract`, along with optional CSS `selector` scoping for `extract`/`observe`.
 - **File Upload & Import for Agent (#56):** Added `src/utils/file-import.ts` (`.pdf`, `.docx`, `.txt`, `.md`, `.yaml`, `.yml`, `.json` with 10 MB limit and truncation), CLI `/import <path>` plus inline `@file` / drag-and-drop detection, agent `read_local_file` tool, automatic `cv.yaml.bak` backup before overwriting, and WhatsApp `documentMessage` download via Evolution API (`getBase64FromMediaMessage`).
 - **CLI Lion Mascot (`src/cli/banner.ts`):** The interactive banner renders the LioApply lion in half-block pixel art (truecolor or 256 colors), with single-color Braille under `NO_COLOR` and stacked/text-only layouts for narrow terminals (#55).
 - **Interactive Shell UI (`src/cli/ui/`, `commands.ts`, `status.ts`):** `@clack/prompts` menus, masked API key input and spinners, Tab completion and arrow-key history for slash commands, and a startup panel with provider/model, config, CV, PostgreSQL, Evolution API and daemon/cron status plus next steps.
 - **WhatsApp QR Code in the Terminal:** `/whatsapp_instance` renders a scannable QR Code instead of printing its raw payload.
 
+### Changed
+- **MCP `lioapply_config_update` (`lio-mcp.service.ts`):** Now accepts `ai`, `classifier`, and `cv` in `inputSchema` and reloads `ClassifierService` automatically when `ai` or `classifier` changes.
+
 ### Fixed
+- **Reduced False-Positive Blocking Gate Detection (`src/utils/browser-security.ts`):** `detectBlockingGateFromHtml()` ignores invisible reCAPTCHA badges, soft modals, and pages with substantial public content.
+- **Gemini `thoughtSignature` & DOM Scoping:** Preserved `thought_signature` across Gemini tool calls and scoped `extract`/`observe` to the main container (`selector` optional).
+- **WhatsApp Webhook Filtering (`whatsapp-command.service.ts`):** Filters Evolution API webhooks by configured `INSTANCE_NAME` and checks `isBotEcho` before the `fromMe` check.
+- **Stale Model Reset on `auto`:** Switching Classifier or CV back to `auto` in `/config` now clears `CLASSIFIER_MODEL` and `CV_MODEL` in `.env` and `process.env`.
 - **Shell Exit on `/search` and `/cv <target>`:** Both commands ended the interactive shell through `process.exit`; they now return to the prompt, including when PostgreSQL is offline.
 - **`/cv` Editing an Ignored File:** `/cv` now edits `~/.lioapply/cv.yaml` (or `CV_BASE_PATH`), the file the agent reads, instead of `cv.base.yaml` in the current directory.
 - **Provider Status and Model Mismatch:** The panel shows the provider the agent uses (`~/.lioapply/config.yaml`), and `/provider` no longer keeps the previous provider's model.

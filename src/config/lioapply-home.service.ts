@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as yaml from 'yaml';
 import {
+  AgentClassifierProvider,
   AgentSourceConfig,
   LioAgentConfig,
   LioApplyHomePaths,
@@ -168,6 +169,14 @@ export class LioApplyHomeService {
                 parsed.profile.excludedTerms.map(String);
             }
           }
+          if (parsed?.classifier?.provider) {
+            base.classifier = {
+              provider: parsed.classifier.provider as AgentClassifierProvider,
+              ...(parsed.classifier.model
+                ? { model: parsed.classifier.model }
+                : {}),
+            };
+          }
           if (
             parsed?.classifier?.provider &&
             (
@@ -262,6 +271,22 @@ export class LioApplyHomeService {
       ...base,
       ...p,
       ai: { ...base.ai, ...(p.ai || {}) },
+      ...(base.classifier || p.classifier
+        ? {
+            classifier: {
+              ...(base.classifier || {}),
+              ...(p.classifier || {}),
+            } as LioAgentConfig['classifier'],
+          }
+        : {}),
+      ...(base.cv || p.cv
+        ? {
+            cv: {
+              ...(base.cv || {}),
+              ...(p.cv || {}),
+            } as LioAgentConfig['cv'],
+          }
+        : {}),
       profile: { ...base.profile, ...(p.profile || {}) },
       browser: { ...base.browser, ...(p.browser || {}) },
       schedule: { ...base.schedule, ...(p.schedule || {}) },

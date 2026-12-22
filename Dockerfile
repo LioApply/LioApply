@@ -15,7 +15,10 @@ RUN apt-get update && \
     npm install -g pnpm@10 && \
     ARCH=$(uname -m) && \
     curl -fsSL "https://github.com/typst/typst/releases/latest/download/typst-${ARCH}-unknown-linux-musl.tar.xz" | tar -xJ --strip-components=1 -C /usr/local/bin "typst-${ARCH}-unknown-linux-musl/typst" && \
-    chmod +x /usr/local/bin/typst
+    chmod +x /usr/local/bin/typst && \
+    CF_ARCH=$(case "$(uname -m)" in x86_64) echo amd64;; aarch64|arm64) echo arm64;; *) echo amd64;; esac) && \
+    curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${CF_ARCH}" -o /usr/local/bin/cloudflared && \
+    chmod +x /usr/local/bin/cloudflared
 
 # =========================================================
 # Dependencies

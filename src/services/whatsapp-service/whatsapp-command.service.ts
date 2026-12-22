@@ -89,16 +89,25 @@ export class WhatsappCommandService {
       return { status: 'ignored', reason: 'event' };
     }
     if (webhook.isGroup) return { status: 'ignored', reason: 'group' };
-    if (webhook.fromMe) {
-      if (this.isBotEcho(webhook.messageId, webhook.text)) {
-        this.logger.debug(
-          `Ignorando eco de mensagem enviada pelo próprio bot (${webhook.messageId || 'sem-id'}).`,
-        );
-        return { status: 'ignored', reason: 'botEcho' };
-      }
-      if (!webhook.isSelfChat) {
-        return { status: 'ignored', reason: 'fromMe' };
-      }
+    const configuredInstance = (process.env.INSTANCE_NAME || '').trim();
+    if (
+      configuredInstance &&
+      webhook.instance &&
+      webhook.instance !== configuredInstance
+    ) {
+      this.logger.debug(
+        `Ignorando webhook da instância "${webhook.instance}" (configurada: "${configuredInstance}").`,
+      );
+      return { status: 'ignored', reason: 'instance' };
+    }
+    if (this.isBotEcho(webhook.messageId, webhook.text)) {
+      this.logger.debug(
+        `Ignorando eco de mensagem enviada pelo próprio bot (${webhook.messageId || 'sem-id'}).`,
+      );
+      return { status: 'ignored', reason: 'botEcho' };
+    }
+    if (webhook.fromMe && !webhook.isSelfChat) {
+      return { status: 'ignored', reason: 'fromMe' };
     }
 
     const number = webhook.senderNumber || process.env.WHATSAPP_NUMBER;

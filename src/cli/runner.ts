@@ -6,6 +6,7 @@ import { AppModule } from '../app.module';
 import { ParsedCliCommand } from '../interfaces/cli/cli.interface';
 import { JobHistoryRepository } from '../repositories/job-history.repository';
 import { LioAgentService } from '../services/agent/lio-agent.service';
+import { BrowserHandoffService } from '../services/browser/browser-handoff.service';
 import { CvOptimizationService } from '../services/cv/cv-optimization.service';
 import { LioMcpService } from '../services/mcp/lio-mcp.service';
 import { TaskService } from '../services/task-service/task-service.service';
@@ -191,8 +192,9 @@ export async function executeCliCommand(
     httpApp.enableShutdownHooks();
     const port = Number(process.env.PORT || 3000);
     await httpApp.listen(port, '0.0.0.0');
+    httpApp.get(BrowserHandoffService).setIntegratedHttpBase(port);
     logger.log(
-      `🎧 Daemon do agente LioApply ativo em 0.0.0.0:${port} (webhook WhatsApp, /board e cron agêntico).`,
+      `🎧 Daemon do agente LioApply ativo em 0.0.0.0:${port} (webhook WhatsApp, /board, /handoff e cron agêntico).`,
     );
     await registerEvolutionWebhook(port, logger);
     return;

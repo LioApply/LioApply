@@ -7,6 +7,7 @@ import { LioApplyHomeService } from '../../config/lioapply-home.service';
 import {
   assertSafeExternalUrl,
   detectBlockingGateFromHtml,
+  extractCleanPageSnapshot,
 } from '../../utils/browser-security';
 import { DEFAULT_USER_AGENT } from '../../utils/browser';
 import { firstEnv } from '../../utils/env';
@@ -315,6 +316,7 @@ export class StagehandBrowserService implements OnModuleDestroy {
     if (typeof page.waitForLoadState === 'function') {
       await page.waitForLoadState('networkidle', 5000).catch(() => undefined);
     }
+    await this.dismissSoftOverlays(page);
     const currentUrl = String((await page.url().catch(() => url)) || url);
     return {
       sessionId: session.id,
@@ -342,6 +344,7 @@ export class StagehandBrowserService implements OnModuleDestroy {
     if (typeof page.waitForLoadState === 'function') {
       await page.waitForLoadState('networkidle', 5000).catch(() => undefined);
     }
+    await this.dismissSoftOverlays(page);
     const currentUrl = String((await page.url().catch(() => url)) || url);
     const html = String(
       (await page
@@ -476,21 +479,82 @@ export class StagehandBrowserService implements OnModuleDestroy {
     };
   }
 
+  private async dismissSoftOverlays(page: any): Promise<number> {
+    if (typeof page?.evaluate !== 'function') return 0;
+    const script = `(() => {
+      const containerSel = '[role="dialog"], [aria-modal="true"], [class*="cookie"], [id*="cookie"], [class*="consent"], [class*="modal"]';
+      const dismissRe = /^(dismiss|close|fechar|agora n[aã]o|not now|aceitar|accept|accept all|entendi|ok|continuar sem login|skip)$/i;
+      let clicked = 0;
+      const containers = document.querySelectorAll(containerSel);
+      for (const c of containers) {
+        if (clicked >= 3) break;
+        const buttons = c.querySelectorAll('button, [role="button"], a[role="button"]');
+        for (const btn of buttons) {
+          if (clicked >= 3) break;
+          const label = ((btn.getAttribute('aria-label') || '') + '').trim();
+          const text = ((btn.innerText || btn.textContent || '') + '').trim();
+          if ((label && dismissRe.test(label)) || (text && dismissRe.test(text))) {
+            if (typeof btn.click === 'function' && btn.offsetParent !== null) {
+              btn.click();
+              clicked += 1;
+              break;
+            }
+          }
+        }
+      }
+      return clicked;
+    })()`;
+    const result = await page.evaluate(script).catch(() => 0);
+    return typeof result === 'number' ? result : 0;
+  }
+
   async extract(
     instruction: string,
     sessionId?: string,
     selector?: string,
+    mode: 'fast' | 'llm' = 'fast',
   ): Promise<{
     sessionId: string;
     url: string;
     title: string;
     data: unknown;
+    mode?: 'fast' | 'llm';
     scopedSelector?: string;
     fallbackText?: string;
     blockedGate?: string;
   }> {
     const session = await this.getOrCreateSession(sessionId);
     const page = await this.getActivePage(session.stagehand);
+    const url = String((await page.url().catch(() => '')) || '');
+    const title = String((await page.title().catch(() => '')) || '');
+
+    if (mode !== 'llm') {
+      await this.dismissSoftOverlays(page);
+      const rawHtml = await page
+        .evaluate('document.documentElement?.outerHTML || ""')
+        .catch(() => '');
+      if (typeof rawHtml === 'string' && rawHtml.trim().length > 0) {
+        const snapshot = extractCleanPageSnapshot(
+          rawHtml,
+          url || 'https://example.com',
+          selector?.trim() || undefined,
+          7000,
+        );
+        if (snapshot.text.length >= 120) {
+          return {
+            sessionId: session.id,
+            url,
+            title,
+            data: { text: snapshot.text, links: snapshot.links },
+            mode: 'fast',
+            ...(snapshot.scopedSelector
+              ? { scopedSelector: snapshot.scopedSelector }
+              : {}),
+          };
+        }
+      }
+    }
+
     const scope = await this.resolveExtractionScope(page, selector);
     const extractOptions = {
       page,
@@ -501,8 +565,6 @@ export class StagehandBrowserService implements OnModuleDestroy {
     };
     const res = await session.stagehand.extract(instruction, extractOptions);
     const data = res?.data ?? res;
-    const url = String((await page.url().catch(() => '')) || '');
-    const title = String((await page.title().catch(() => '')) || '');
 
     let fallbackText: string | undefined;
     let blockedGate: string | undefined;
@@ -535,6 +597,7 @@ export class StagehandBrowserService implements OnModuleDestroy {
       url,
       title,
       data,
+      mode: 'llm',
       ...(scope.scopedSelector ? { scopedSelector: scope.scopedSelector } : {}),
       ...(fallbackText ? { fallbackText } : {}),
       ...(blockedGate ? { blockedGate } : {}),

@@ -75,6 +75,32 @@ describe('CvConfigService & provider-fallback messages', () => {
     expect(cfg.fallbackProviders).toEqual(['openrouter']);
   });
 
+  it('prefers ~/.lioapply/config.yaml cv.* over ai.* and does not leak ai.model to another provider', () => {
+    const mockHome = {
+      readConfig: jest.fn().mockReturnValue({
+        ai: {
+          provider: 'groq',
+          model: 'llama-custom-chat',
+          fallbackProviders: ['openrouter'],
+        },
+        cv: {
+          provider: 'gemini',
+        },
+      }),
+      getPaths: jest.fn().mockReturnValue({ cvFile: '/nonexistent/cv.yaml' }),
+    };
+
+    const service = new CvConfigService(
+      undefined,
+      mockHome as unknown as LioApplyHomeService,
+    );
+    const cfg = service.getCvOptimizationConfig();
+
+    expect(cfg.provider).toBe('gemini');
+    expect(cfg.model).toBeUndefined();
+    expect(cfg.fallbackProviders).toEqual(['openrouter']);
+  });
+
   it('labels timeout, auth/block, quota, and generic errors accurately', () => {
     expect(
       buildFriendlyProviderExhaustedMessage(

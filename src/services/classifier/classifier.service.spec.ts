@@ -5,7 +5,11 @@ import {
   OpenAiCompatibleClassifierClient,
   parseSystemOneJsonOutput,
 } from './classifier-clients';
-import { createClassifierService } from './classifier.service';
+import {
+  ClassifierService,
+  createClassifierService,
+} from './classifier.service';
+import { createProviders } from './providers';
 import { UserProfileCriteria } from '../../interfaces/classifier/system-one.interface';
 
 describe('ClassifierService (System-One multi-provider)', () => {
@@ -331,6 +335,25 @@ describe('ClassifierService (System-One multi-provider)', () => {
       expect(exhausted).not.toBeNull();
       expect(exhausted?.attemptedProviders).toEqual(['groq', 'gemini']);
       expect(exhausted?.message).toContain('Falha na chamada de IA no LioApply');
+    });
+
+    it('prefers homeService.readConfig().classifier over ai and does not leak ai.model to another provider', () => {
+      process.env.GEMINI_API_KEY = 'ai-studio-test';
+      process.env.GROQ_API_KEY = 'gsk-test';
+      const homeService = {
+        readConfig: () => ({
+          ai: { provider: 'groq', model: 'llama-custom-chat' },
+          classifier: { provider: 'gemini' },
+        }),
+      } as any;
+      const service = new ClassifierService(
+        { getClassifierConfig: () => ({}) } as unknown as JobConfigService,
+        createProviders(),
+        homeService,
+      );
+      service.initializeProvider();
+      expect(service.getActiveProviderName()).toContain('gemini');
+      expect(service.getActiveProviderName()).not.toContain('llama-custom-chat');
     });
   });
 });

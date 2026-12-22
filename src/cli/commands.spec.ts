@@ -19,7 +19,10 @@ describe('shell commands', () => {
 
   it('completes only the command word', () => {
     expect(completeShellCommand('/')[0]).toHaveLength(SHELL_COMMANDS.length);
-    expect(completeShellCommand('/pr')).toEqual([['/provider'], '/pr']);
+    expect(completeShellCommand('/co')).toEqual([['/config'], '/co']);
+    expect(parseShellInput('/config').name).toBe('/config');
+    expect(parseShellInput('/provider').name).toBe('/config');
+    expect(parseShellInput('/classifier').name).toBe('/config');
     expect(completeShellCommand('/cv 4')[0]).toEqual([]);
     expect(completeShellCommand('ola')[0]).toEqual([]);
   });

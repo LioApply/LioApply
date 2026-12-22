@@ -1,11 +1,19 @@
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
 import * as crypto from 'crypto';
 import * as http from 'http';
+import * as os from 'os';
+import { HandoffTunnelHandle } from '../../interfaces/browser/handoff-tunnel.interface';
+import { HandoffTunnelService } from './handoff-tunnel.service';
 
 export interface HandoffPageLike {
   screenshot: () => Promise<Uint8Array>;
   click: (x: number, y: number) => Promise<void>;
-  scroll: (x: number, y: number, deltaX: number, deltaY: number) => Promise<void>;
+  scroll: (
+    x: number,
+    y: number,
+    deltaX: number,
+    deltaY: number,
+  ) => Promise<void>;
   type: (text: string) => Promise<void>;
   keyPress: (key: string) => Promise<void>;
   url: () => Promise<string>;
@@ -20,7 +28,8 @@ interface ActiveHandoff {
   token: string;
   getPage: () => Promise<HandoffPageLike>;
   reason: string;
-  server: http.Server;
+  server?: http.Server;
+  tunnel?: HandoffTunnelHandle;
   timer: NodeJS.Timeout;
   released: boolean;
   opChain: Promise<unknown>;
@@ -32,10 +41,36 @@ const HANDOFF_TTL_MS = 10 * 60 * 1000;
 const STALE_CDP_SESSION_RE =
   /Session with given id not found|-32001|Target closed|Execution context was destroyed|Cannot find context/i;
 
+function resolveLanIpv4(): string | null {
+  const interfaces = os.networkInterfaces();
+  for (const entries of Object.values(interfaces)) {
+    for (const info of entries || []) {
+      if (info.family === 'IPv4' && !info.internal) {
+        return info.address;
+      }
+    }
+  }
+  return null;
+}
+
 @Injectable()
 export class BrowserHandoffService implements OnModuleDestroy {
   private readonly logger = new Logger(BrowserHandoffService.name);
   private readonly handoffs = new Map<string, ActiveHandoff>();
+  private readonly tokenToId = new Map<string, string>();
+  private integratedPort?: number;
+
+  constructor(
+    @Optional() private readonly tunnelService?: HandoffTunnelService,
+  ) {}
+
+  /**
+   * Registers the main NestJS HTTP port so handoffs are served under `/handoff/:token`
+   * on a fixed port (works with LAN access and tunnels like Cloudflare Tunnel).
+   */
+  setIntegratedHttpBase(port: number): void {
+    this.integratedPort = port;
+  }
 
   async onModuleDestroy(): Promise<void> {
     await Promise.allSettled(
@@ -49,29 +84,54 @@ export class BrowserHandoffService implements OnModuleDestroy {
   ): Promise<{ handoffId: string; handoffUrl: string }> {
     const getPage =
       typeof pageSource === 'function'
-        ? async () => pageSource()
-        : async () => pageSource;
+        ? () => Promise.resolve(pageSource())
+        : () => Promise.resolve(pageSource);
 
     const id = crypto.randomBytes(6).toString('hex');
     const token = crypto.randomBytes(16).toString('hex');
-
-    const server = http.createServer((req, res) => {
-      void this.handleRequest(id, req, res);
-    });
-
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(0, '127.0.0.1', () => resolve());
-    });
-
-    const addr = server.address();
-    const port = typeof addr === 'object' && addr ? addr.port : 0;
     const publicBase = (process.env.HANDOFF_PUBLIC_URL || '')
       .trim()
       .replace(/\/+$/, '');
-    const handoffUrl = publicBase
-      ? `${publicBase}/handoff/${token}`
-      : `http://127.0.0.1:${port}/handoff/${token}`;
+
+    let server: http.Server | undefined;
+    let tunnel: HandoffTunnelHandle | undefined;
+    let handoffUrl: string;
+
+    if (publicBase) {
+      if (this.integratedPort) {
+        handoffUrl = `${publicBase}/handoff/${token}`;
+      } else {
+        const bindHost =
+          (process.env.HANDOFF_BIND_HOST || '').trim() || '127.0.0.1';
+        const ephemeral = await this.startEphemeralServer(id, bindHost);
+        server = ephemeral.server;
+        handoffUrl = `${publicBase}/handoff/${token}`;
+      }
+    } else if (this.tunnelService?.isEnabled()) {
+      const ephemeral = await this.startEphemeralServer(id, '127.0.0.1');
+      const opened = await this.tunnelService.openTunnel(
+        `http://127.0.0.1:${ephemeral.port}`,
+      );
+      if (opened) {
+        server = ephemeral.server;
+        tunnel = opened;
+        handoffUrl = `${opened.publicUrl.replace(/\/+$/, '')}/handoff/${token}`;
+      } else if (this.integratedPort) {
+        await this.closeServer(ephemeral.server);
+        handoffUrl = `http://${resolveLanIpv4() || '127.0.0.1'}:${this.integratedPort}/handoff/${token}`;
+      } else {
+        server = ephemeral.server;
+        handoffUrl = `http://127.0.0.1:${ephemeral.port}/handoff/${token}`;
+      }
+    } else if (this.integratedPort) {
+      handoffUrl = `http://${resolveLanIpv4() || '127.0.0.1'}:${this.integratedPort}/handoff/${token}`;
+    } else {
+      const bindHost =
+        (process.env.HANDOFF_BIND_HOST || '').trim() || '127.0.0.1';
+      const ephemeral = await this.startEphemeralServer(id, bindHost);
+      server = ephemeral.server;
+      handoffUrl = `http://127.0.0.1:${ephemeral.port}/handoff/${token}`;
+    }
 
     const timer = setTimeout(() => {
       void this.releaseHandoff(id);
@@ -84,11 +144,13 @@ export class BrowserHandoffService implements OnModuleDestroy {
       getPage,
       reason,
       server,
+      tunnel,
       timer,
       released: false,
       opChain: Promise.resolve(),
       inFlight: false,
     });
+    this.tokenToId.set(token, id);
 
     this.logger.log(`🔐 Browser Handoff ativo (${id}): ${handoffUrl}`);
     return { handoffId: id, handoffUrl };
@@ -105,14 +167,62 @@ export class BrowserHandoffService implements OnModuleDestroy {
     h.released = true;
     clearTimeout(h.timer);
     this.handoffs.delete(handoffId);
-    await new Promise<void>((resolve) => h.server.close(() => resolve()));
+    this.tokenToId.delete(h.token);
+    if (h.server) {
+      await this.closeServer(h.server);
+    }
+    if (h.tunnel) {
+      await h.tunnel.close().catch(() => undefined);
+    }
     return true;
   }
 
-  private runSerialized<T>(
-    h: ActiveHandoff,
-    fn: () => Promise<T>,
-  ): Promise<T> {
+  private async startEphemeralServer(
+    id: string,
+    bindHost: string,
+  ): Promise<{ server: http.Server; port: number }> {
+    const server = http.createServer((req, res) => {
+      void this.handleRequest(id, req, res);
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, bindHost, () => resolve());
+    });
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    return { server, port };
+  }
+
+  private async closeServer(server: http.Server): Promise<void> {
+    server.closeIdleConnections?.();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+
+  /** Entrypoint for NestJS `HandoffController` (`/handoff/:token/*`). */
+  async handleHttpRequestByToken(
+    token: string,
+    subPath: string,
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    parsedBody?: Record<string, any>,
+  ): Promise<void> {
+    const handoffId = this.tokenToId.get(token);
+    if (!handoffId) {
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Not found');
+      return;
+    }
+    return this.handleRequestCore(
+      handoffId,
+      `/handoff/${token}`,
+      subPath,
+      req,
+      res,
+      parsedBody,
+    );
+  }
+
+  private runSerialized<T>(h: ActiveHandoff, fn: () => Promise<T>): Promise<T> {
     const run = async (): Promise<T> => {
       h.inFlight = true;
       try {
@@ -166,6 +276,23 @@ export class BrowserHandoffService implements OnModuleDestroy {
     }
 
     const subPath = reqPath.slice(prefix.length) || '/';
+    return this.handleRequestCore(handoffId, prefix, subPath, req, res);
+  }
+
+  private async handleRequestCore(
+    handoffId: string,
+    prefix: string,
+    subPath: string,
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    parsedBody?: Record<string, any>,
+  ): Promise<void> {
+    const h = this.handoffs.get(handoffId);
+    if (!h) {
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Not found');
+      return;
+    }
 
     try {
       if (req.method === 'GET' && subPath === '/') {
@@ -212,7 +339,8 @@ export class BrowserHandoffService implements OnModuleDestroy {
       }
 
       if (req.method === 'POST' && subPath === '/action') {
-        const body = await this.readJsonBody(req);
+        const body =
+          parsedBody !== undefined ? parsedBody : await this.readJsonBody(req);
         await this.runSerialized(h, () =>
           this.runWithPageRetry(h, async (page) => {
             if (body.type === 'click') {
@@ -237,7 +365,10 @@ export class BrowserHandoffService implements OnModuleDestroy {
       }
 
       if (req.method === 'POST' && subPath === '/release') {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          Connection: 'close',
+        });
         res.end(JSON.stringify({ released: true }));
         await this.releaseHandoff(handoffId);
         return;
@@ -255,7 +386,9 @@ export class BrowserHandoffService implements OnModuleDestroy {
     }
   }
 
-  private readJsonBody(req: http.IncomingMessage): Promise<Record<string, any>> {
+  private readJsonBody(
+    req: http.IncomingMessage,
+  ): Promise<Record<string, any>> {
     return new Promise((resolve) => {
       const chunks: Buffer[] = [];
       req.on('data', (c: Buffer) => chunks.push(c));

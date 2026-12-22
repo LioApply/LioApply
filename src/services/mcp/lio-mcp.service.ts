@@ -109,7 +109,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'lioapply_browser_extract',
     description:
-      'Extracts structured data (job listings, descriptions, form fields) from the current page using Stagehand.',
+      'Extracts clean text and links via zero-token DOM snapshot by default (mode="fast") or structured data via Stagehand LLM (mode="llm").',
     inputSchema: {
       type: 'object',
       properties: {
@@ -121,6 +121,12 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
           type: 'string',
           description:
             'Optional CSS selector to scope extraction to a specific container (e.g., "main", ".jobs-search-results-list", "#job-details") to save tokens.',
+        },
+        mode: {
+          type: 'string',
+          enum: ['fast', 'llm'],
+          description:
+            'Extraction mode: "fast" (default, zero-token clean DOM snapshot) or "llm" (Stagehand LLM extraction).',
         },
         sessionId: { type: 'string', description: 'Optional session ID.' },
       },
@@ -229,7 +235,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'lioapply_classify_jobs',
     description:
-      'Deduplicates (optional, default true) and scores candidate jobs against the user profile using Jev / Groq / Gemini / OpenRouter / Ollama to save main-agent tokens.',
+      'Deduplicates (optional, default true) and scores candidate jobs against the user profile using Jev / Groq / Gemini / OpenRouter / NVIDIA NIM / Ollama to save main-agent tokens.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -340,11 +346,14 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'lioapply_config_update',
     description:
-      'Updates ~/.lioapply/config.yaml (onboarded, profile, sources, browser, schedule).',
+      'Updates ~/.lioapply/config.yaml (onboarded, ai, classifier, cv, profile, sources, browser, schedule) and reloads the active classifier when ai/classifier changes.',
     inputSchema: {
       type: 'object',
       properties: {
         onboarded: { type: 'boolean' },
+        ai: { type: 'object' },
+        classifier: { type: 'object' },
+        cv: { type: 'object' },
         profile: { type: 'object' },
         sources: { type: 'array', items: { type: 'object' } },
         browser: { type: 'object' },
@@ -699,6 +708,16 @@ export class LioMcpService {
         );
       case 'lioapply_browser_extract': {
         const selector = optStr(args.selector);
+        const mode =
+          args.mode === 'fast' || args.mode === 'llm' ? args.mode : undefined;
+        if (mode) {
+          return this.browser.extract(
+            str(args.instruction),
+            optStr(args.sessionId),
+            selector,
+            mode,
+          );
+        }
         return selector
           ? this.browser.extract(
               str(args.instruction),
@@ -786,7 +805,7 @@ export class LioMcpService {
         return this.homeService.readConfig();
       case 'lioapply_config_update': {
         const updated = this.homeService.updateConfig(args);
-        if (args.ai !== undefined) {
+        if (args.ai !== undefined || args.classifier !== undefined) {
           this.classifierService.initializeProvider();
         }
         return updated;

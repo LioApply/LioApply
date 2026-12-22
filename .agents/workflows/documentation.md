@@ -22,6 +22,7 @@ src/
   │     ├── agent-config/          # LioAgentConfig, AgentSourceConfig, LioApplyHomePaths
   │     ├── applications/          # JobApplicationDto, ApplicationEventDto, EmailSyncResultDto
   │     ├── apply/                 # BlockingGateInfo (shared security type)
+  │     ├── browser/               # HandoffTunnelHandle, HandoffTunnelMode, CloudflaredDownloadInfo
   │     ├── cli/                   # CliCommandName, CliParseOptions, ParsedCliCommand
   │     ├── classifier/            # Classifier provider contracts + System-One types
   │     ├── cv/                    # BaseCvData, CvOptimizationResult, JobPostingInfo, webhook commands
@@ -36,13 +37,14 @@ src/
   │     ├── lioapply-home.service.ts # Unified ~/.lioapply/ config.yaml, cv.yaml & browser-profile manager
   │     └── job-config.service.ts    # Optional legacy jobs.config.yaml loader (non-fatal if absent)
   ├── controllers/
-  │     └── applications.controller.ts # CRUD for tracked applications and IMAP sync
+  │     ├── applications.controller.ts # CRUD for tracked applications and IMAP sync
+  │     └── handoff.controller.ts      # /handoff/:token viewer/action/release routes
   ├── repositories/
   │     ├── application.repository.ts  # PostgreSQL + ~/.lioapply/applications.json fallback
   │     └── job-history.repository.ts  # Drizzle ORM PostgreSQL history repository
   ├── services/
   │     ├── agent/                 # LioAgentService & AgentLlmService (autonomous tool-calling loop)
-  │     ├── browser/               # StagehandBrowserService & BrowserHandoffService (Stagehand v4 + Safe Login)
+  │     ├── browser/               # StagehandBrowserService, BrowserHandoffService & HandoffTunnelService (Stagehand v4 + Safe Login + Quick Tunnel)
   │     ├── mcp/                   # LioMcpService (native @modelcontextprotocol/sdk stdio server)
   │     ├── scheduler/             # AgentSchedulerService (dynamic @nestjs/schedule cron for agentic search)
   │     ├── cv/                    # On-demand ATS CV optimization (LLM + Jev audit + Typst PDF)
@@ -137,7 +139,7 @@ src/
 - **On-Demand CV Optimization:** `lioapply cv <ID|url|description>`
 - **Native MCP Server (stdio):** `lioapply mcp`
 - **HTTP / WhatsApp Listener:** `lioapply listen`
-  - `GET /`, `GET /health`, `GET /board`
+  - `GET /`, `GET /health`, `GET /board`, `GET/POST /handoff/:token/*`
   - `GET/POST/PATCH/DELETE /applications`, `POST /applications/sync-email`
   - `POST /instance/create`, `GET /instance/connect/:instanceName`, `POST /message/sendText/:instanceName`
   - `POST /webhook/evolution` (`/cv`, `/applied`, `/skip`, `/apply`, `/status`, `/help`, and natural-language chat routed to `LioAgentService`)

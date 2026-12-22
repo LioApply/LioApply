@@ -44,12 +44,67 @@ export async function collectStatus(
     isDaemonRunning(Number(process.env.PORT) || 3000),
   ]);
 
+  const clsProvider = (
+    process.env.CLASSIFIER_PROVIDER ||
+    config.classifier?.provider ||
+    config.ai.provider ||
+    'auto'
+  )
+    .trim()
+    .toLowerCase();
+  const clsPreset = BUILTIN_PROVIDER_PRESETS.find((p) => p.id === clsProvider);
+  const clsKeyEnvs = clsPreset?.keyEnvs ?? [];
+  const clsModel =
+    process.env.CLASSIFIER_MODEL ||
+    (config.classifier?.provider === clsProvider
+      ? config.classifier?.model
+      : undefined) ||
+    (!config.classifier?.provider && config.ai.provider === clsProvider
+      ? config.ai.model
+      : undefined) ||
+    clsPreset?.model ||
+    (clsProvider === 'auto' ? 'auto' : '—');
+  const clsMissingKey =
+    clsPreset?.requiresKey && !firstEnv(clsKeyEnvs) ? clsKeyEnvs[0] : undefined;
+
+  const cvProvId = (
+    process.env.CV_PROVIDER ||
+    config.cv?.provider ||
+    config.ai.provider ||
+    'auto'
+  )
+    .trim()
+    .toLowerCase();
+  const cvPreset = BUILTIN_PROVIDER_PRESETS.find((p) => p.id === cvProvId);
+  const cvKeyEnvs = cvPreset?.keyEnvs ?? [];
+  const cvModel =
+    process.env.CV_MODEL ||
+    (config.cv?.provider === cvProvId ? config.cv?.model : undefined) ||
+    (!config.cv?.provider && config.ai.provider === cvProvId
+      ? config.ai.model
+      : undefined) ||
+    cvPreset?.chatModel ||
+    cvPreset?.model ||
+    (cvProvId === 'auto' ? 'auto' : '—');
+  const cvMissingKey =
+    cvPreset?.requiresKey && !firstEnv(cvKeyEnvs) ? cvKeyEnvs[0] : undefined;
+
   return {
     provider: config.ai.provider,
     model: config.ai.model || preset?.model || '—',
     ...(preset?.requiresKey && !firstEnv(keyEnvs)
       ? { missingKey: keyEnvs[0] }
       : {}),
+    classifier: {
+      provider: clsProvider,
+      model: clsModel,
+      ...(clsMissingKey ? { missingKey: clsMissingKey } : {}),
+    },
+    cvProvider: {
+      provider: cvProvId,
+      model: cvModel,
+      ...(cvMissingKey ? { missingKey: cvMissingKey } : {}),
+    },
     config: {
       path: paths.configFile,
       state: readConfigState(paths.configFile),
@@ -94,6 +149,34 @@ export function renderStatus(
           )
         : ok(`${status.provider} / ${status.model}`),
     ],
+    ...(status.classifier
+      ? [
+          [
+            'Classificador',
+            status.classifier.missingKey
+              ? warn(
+                  `${status.classifier.provider} / ${status.classifier.model} (falta ${status.classifier.missingKey})`,
+                )
+              : ok(
+                  `${status.classifier.provider} / ${status.classifier.model}`,
+                ),
+          ] as [string, string],
+        ]
+      : []),
+    ...(status.cvProvider
+      ? [
+          [
+            'Otimizador CV',
+            status.cvProvider.missingKey
+              ? warn(
+                  `${status.cvProvider.provider} / ${status.cvProvider.model} (falta ${status.cvProvider.missingKey})`,
+                )
+              : ok(
+                  `${status.cvProvider.provider} / ${status.cvProvider.model}`,
+                ),
+          ] as [string, string],
+        ]
+      : []),
     [
       'Configuração',
       status.config.state === 'invalid'
@@ -109,7 +192,11 @@ export function renderStatus(
   ];
 
   const actions = [
-    ...(status.missingKey ? ['/provider para informar a chave de IA'] : []),
+    ...(status.missingKey ||
+    status.classifier?.missingKey ||
+    status.cvProvider?.missingKey
+      ? ['/config para configurar as chaves de IA']
+      : []),
     ...(status.cv.exists ? [] : ['/cv para criar seu currículo base']),
     ...(status.postgresUp && status.evolutionUp
       ? []
