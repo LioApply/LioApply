@@ -88,10 +88,9 @@ flowchart TD
 ### Pré-requisitos
 - **Node.js 22+**
 - **Docker & Docker Compose** *(opcional — necessário apenas para PostgreSQL e Evolution API / WhatsApp)*
-- **Typst CLI** *(para compilação de currículos em PDF)*:
-  ```bash
-  curl -fsSL https://typst.community/typst-install/install.sh | sh
-  ```
+- **Chromium (Playwright)** e **Typst CLI** são instalados **automaticamente** (no `postinstall` e/ou sob demanda na primeira execução em `~/.lioapply/bin/`).
+  - Para desativar downloads automáticos: `LIOAPPLY_SKIP_BROWSER_DOWNLOAD=1` e `LIOAPPLY_SKIP_TYPST_DOWNLOAD=1`.
+  - Para usar binários próprios: `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/caminho/chrome` e `TYPST_BIN=/caminho/typst`.
 
 ### Opção A — Instalação Global via npm (Recomendado)
 
@@ -125,6 +124,7 @@ O Lio centraliza sua configuração pessoal em `~/.lioapply/` (ou no caminho def
 - `config.yaml` — Provider de IA, perfil alvo, fontes ativas (`linkedin`, `linkedin-posts`, `glassdoor`, `remotar`, `nerdin`, `google-dork`), modelo do Stagehand (`browser.model`) e agendamento.
 - `cv.yaml` — Currículo base estruturado (migrado automaticamente de `cv.base.yaml` se existir no diretório atual).
 - `browser-profile/` — Perfil local persistente do Chromium para o Safe Login.
+- `bin/` — Binários gerenciados automaticamente (`typst` e `cloudflared`).
 - `applications.json` — Persistência local de candidaturas quando não há PostgreSQL configurado.
 
 #### Configurar o `.env` (Secrets)

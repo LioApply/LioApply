@@ -5,33 +5,51 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
-function isTruthyEnv(name) {
-  const value = (process.env[name] || '').trim().toLowerCase();
+function isTruthyEnv(name, env = process.env) {
+  const value = (env[name] || '').trim().toLowerCase();
   return value === '1' || value === 'true';
 }
 
-function shouldSkipBrowserInstall() {
+function shouldSkipBrowserInstall(env = process.env, options = {}) {
   if (
-    isTruthyEnv('CI') ||
-    isTruthyEnv('LIOAPPLY_SKIP_BROWSER_DOWNLOAD') ||
-    isTruthyEnv('PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD') ||
-    Boolean((process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '').trim()) ||
-    !process.stdout.isTTY
+    isTruthyEnv('CI', env) ||
+    isTruthyEnv('LIOAPPLY_SKIP_BROWSER_DOWNLOAD', env) ||
+    isTruthyEnv('PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD', env) ||
+    Boolean((env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '').trim())
   ) {
     return true;
   }
 
   // Skip during local repo development (`pnpm install` in git checkout).
-  return fs.existsSync(path.resolve(__dirname, '..', '.git'));
+  const repoRoot = options.repoRoot || path.resolve(__dirname, '..');
+  return fs.existsSync(path.resolve(repoRoot, '.git'));
 }
 
-function installPlaywrightChromium() {
-  if (shouldSkipBrowserInstall()) {
+function hasInstalledPlaywrightChromium() {
+  try {
+    const { chromium } = require('playwright');
+    const exe = chromium.executablePath();
+    return Boolean(exe && fs.existsSync(exe));
+  } catch {
+    return false;
+  }
+}
+
+function installPlaywrightChromium(options = {}) {
+  const env = options.env || process.env;
+  if (shouldSkipBrowserInstall(env, options)) {
+    return;
+  }
+
+  if (hasInstalledPlaywrightChromium()) {
     return;
   }
 
   try {
     const playwrightCli = require.resolve('playwright/cli');
+    console.log(
+      '[lioapply] Installing Chromium browser for Playwright/Stagehand...',
+    );
     const result = spawnSync(
       process.execPath,
       [playwrightCli, 'install', 'chromium'],
@@ -52,4 +70,13 @@ function installPlaywrightChromium() {
   }
 }
 
-installPlaywrightChromium();
+if (require.main === module) {
+  installPlaywrightChromium();
+}
+
+module.exports = {
+  isTruthyEnv,
+  shouldSkipBrowserInstall,
+  hasInstalledPlaywrightChromium,
+  installPlaywrightChromium,
+};
