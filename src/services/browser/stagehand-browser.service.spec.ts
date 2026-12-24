@@ -4,6 +4,8 @@ import * as path from 'path';
 import { LioApplyHomeService } from '../../config/lioapply-home.service';
 import {
   cleanStaleProfileLocks,
+  formatBrowserLaunchError,
+  isChromiumAutoInstallDisabled,
   StagehandBrowserService,
 } from './stagehand-browser.service';
 
@@ -478,5 +480,130 @@ describe('StagehandBrowserService', () => {
     );
     expect(llmRes.mode).toBe('llm');
     expect(mockStagehand.extract).toHaveBeenCalledTimes(1);
+  });
+
+  describe('Chromium auto-install and launch diagnostics', () => {
+    const originalEnv = process.env;
+
+    beforeEach(() => {
+      process.env = { ...originalEnv };
+      delete process.env.LIOAPPLY_SKIP_BROWSER_DOWNLOAD;
+      delete process.env.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD;
+      delete process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+      delete process.env.CI;
+    });
+
+    afterEach(() => {
+      process.env = originalEnv;
+    });
+
+    it('postinstall shouldSkipBrowserInstall does not skip purely because stdout is non-TTY', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const postinstall = require('../../../scripts/postinstall.js');
+      const noGitDir = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'lioapply-no-git-'),
+      );
+      const gitDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lioapply-git-'));
+      fs.mkdirSync(path.join(gitDir, '.git'));
+
+      try {
+        expect(
+          postinstall.shouldSkipBrowserInstall({}, { repoRoot: noGitDir }),
+        ).toBe(false);
+        expect(
+          postinstall.shouldSkipBrowserInstall(
+            { CI: 'true' },
+            { repoRoot: noGitDir },
+          ),
+        ).toBe(true);
+        expect(
+          postinstall.shouldSkipBrowserInstall(
+            { LIOAPPLY_SKIP_BROWSER_DOWNLOAD: '1' },
+            { repoRoot: noGitDir },
+          ),
+        ).toBe(true);
+        expect(
+          postinstall.shouldSkipBrowserInstall(
+            { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 'true' },
+            { repoRoot: noGitDir },
+          ),
+        ).toBe(true);
+        expect(
+          postinstall.shouldSkipBrowserInstall(
+            { PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: '/usr/bin/chromium' },
+            { repoRoot: noGitDir },
+          ),
+        ).toBe(true);
+        expect(
+          postinstall.shouldSkipBrowserInstall({}, { repoRoot: gitDir }),
+        ).toBe(true);
+      } finally {
+        fs.rmSync(noGitDir, { recursive: true, force: true });
+        fs.rmSync(gitDir, { recursive: true, force: true });
+      }
+    });
+
+    it('returns existing Chromium executable without invoking installer', async () => {
+      jest
+        .spyOn(service as any, 'resolveChromiumExecutable')
+        .mockReturnValue('/usr/bin/chromium');
+      const installSpy = jest.spyOn(
+        service as any,
+        'installPlaywrightChromium',
+      );
+
+      await expect(service.ensureChromiumExecutable()).resolves.toBe(
+        '/usr/bin/chromium',
+      );
+      expect(installSpy).not.toHaveBeenCalled();
+    });
+
+    it('installs Chromium on demand and deduplicates concurrent calls', async () => {
+      jest
+        .spyOn(service as any, 'resolveChromiumExecutable')
+        .mockReturnValue(undefined);
+      const installSpy = jest
+        .spyOn(service as any, 'installPlaywrightChromium')
+        .mockImplementation(async () => {
+          await new Promise((r) => setTimeout(r, 15));
+          return '/cache/ms-playwright/chrome';
+        });
+
+      const [a, b] = await Promise.all([
+        service.ensureChromiumExecutable(),
+        service.ensureChromiumExecutable(),
+      ]);
+      expect(a).toBe('/cache/ms-playwright/chrome');
+      expect(b).toBe('/cache/ms-playwright/chrome');
+      expect(installSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('skips on-demand Chromium install when opt-out env is set', async () => {
+      process.env.LIOAPPLY_SKIP_BROWSER_DOWNLOAD = '1';
+      expect(isChromiumAutoInstallDisabled()).toBe(true);
+      jest
+        .spyOn(service as any, 'resolveChromiumExecutable')
+        .mockReturnValue(undefined);
+      const installSpy = jest.spyOn(
+        service as any,
+        'installPlaywrightChromium',
+      );
+
+      await expect(service.ensureChromiumExecutable()).resolves.toBeUndefined();
+      expect(installSpy).not.toHaveBeenCalled();
+    });
+
+    it('formats missing Linux shared library errors with actionable install-deps hint', () => {
+      const linuxErr = formatBrowserLaunchError(
+        new Error(
+          'error while loading shared libraries: libnspr4.so: cannot open shared object file',
+        ),
+        'linux',
+      );
+      expect(linuxErr.message).toContain('npx playwright install-deps chromium');
+
+      const genericErr = new Error('network timeout');
+      expect(formatBrowserLaunchError(genericErr, 'linux')).toBe(genericErr);
+    });
   });
 });

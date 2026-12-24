@@ -1,8 +1,10 @@
 import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
+import { execFile } from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { promisify } from 'util';
 import { LioApplyHomeService } from '../../config/lioapply-home.service';
 import {
   assertSafeExternalUrl,
@@ -28,8 +30,43 @@ const SINGLETON_LOCK_FILES = [
   'SingletonCookie',
 ] as const;
 
+const execFileAsync = promisify(execFile);
+
 const PROFILE_IN_USE_RE =
   /exit code 21|code 21|profile.*in use|ProcessSingleton/i;
+
+export const MISSING_LINUX_DEPS_RE =
+  /error while loading shared libraries|lib(?:nspr4|nss3|atk|gbm|asound|xkbcommon|drm|cups|dbus)|Host system is missing dependencies/i;
+
+export function isChromiumAutoInstallDisabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const skipLio = (env.LIOAPPLY_SKIP_BROWSER_DOWNLOAD || '')
+    .trim()
+    .toLowerCase();
+  const skipPw = (env.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD || '')
+    .trim()
+    .toLowerCase();
+  return (
+    skipLio === '1' ||
+    skipLio === 'true' ||
+    skipPw === '1' ||
+    skipPw === 'true'
+  );
+}
+
+export function formatBrowserLaunchError(
+  err: unknown,
+  platform: NodeJS.Platform = process.platform,
+): Error {
+  const message = err instanceof Error ? err.message : String(err);
+  if (platform === 'linux' && MISSING_LINUX_DEPS_RE.test(message)) {
+    return new Error(
+      `Dependências de sistema do Chromium ausentes no Linux. Execute \`npx playwright install-deps chromium\` e tente novamente. Detalhe: ${message}`,
+    );
+  }
+  return err instanceof Error ? err : new Error(message);
+}
 
 function isProcessAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -124,6 +161,7 @@ function isEmptyExtraction(data: unknown): boolean {
 export class StagehandBrowserService implements OnModuleDestroy {
   private readonly logger = new Logger(StagehandBrowserService.name);
   private readonly sessions = new Map<string, ManagedSession>();
+  private chromiumInstallPromise: Promise<string | undefined> | null = null;
 
   private readonly handoff: BrowserHandoffService;
 
@@ -677,6 +715,68 @@ export class StagehandBrowserService implements OnModuleDestroy {
     return { closed: true };
   }
 
+  protected resolveChromiumExecutable(): string | undefined {
+    const envPath = (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '').trim();
+    if (envPath && fs.existsSync(envPath)) {
+      return envPath;
+    }
+
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { chromium } = require('playwright');
+      const exe = chromium?.executablePath?.();
+      if (typeof exe === 'string' && exe && fs.existsSync(exe)) {
+        return exe;
+      }
+    } catch {
+      // Playwright executable unavailable
+    }
+
+    return undefined;
+  }
+
+  protected async installPlaywrightChromium(): Promise<string | undefined> {
+    try {
+      const playwrightCli = require.resolve('playwright/cli');
+      this.logger.log(
+        '⬇️ Chromium do Playwright não encontrado; instalando automaticamente...',
+      );
+      await execFileAsync(
+        process.execPath,
+        [playwrightCli, 'install', 'chromium'],
+        { timeout: 5 * 60 * 1000 },
+      );
+      this.logger.log('✅ Chromium instalado com sucesso.');
+      return this.resolveChromiumExecutable();
+    } catch (err) {
+      this.logger.warn(
+        `Falha ao instalar Chromium automaticamente (${err instanceof Error ? err.message : String(err)}). Execute \`npx playwright install chromium\` manualmente se necessário.`,
+      );
+      return undefined;
+    }
+  }
+
+  async ensureChromiumExecutable(): Promise<string | undefined> {
+    const existing = this.resolveChromiumExecutable();
+    if (existing) {
+      return existing;
+    }
+
+    if (isChromiumAutoInstallDisabled()) {
+      return undefined;
+    }
+
+    if (!this.chromiumInstallPromise) {
+      this.chromiumInstallPromise = this.installPlaywrightChromium().finally(
+        () => {
+          this.chromiumInstallPromise = null;
+        },
+      );
+    }
+
+    return this.chromiumInstallPromise;
+  }
+
   protected async createStagehandInstance(overrides?: {
     headless?: boolean;
   }): Promise<any> {
@@ -691,6 +791,7 @@ export class StagehandBrowserService implements OnModuleDestroy {
     }
     const headless = overrides?.headless ?? cfg.browser.headless ?? true;
     const userDataDir = cfg.browser.userDataDir || paths.browserProfileDir;
+    const executablePath = await this.ensureChromiumExecutable();
 
     const launchWithProfile = async (profileDir: string) =>
       Stagehand.create({
@@ -698,6 +799,7 @@ export class StagehandBrowserService implements OnModuleDestroy {
           headless,
           userDataDir: profileDir,
           locale: 'pt-BR',
+          ...(executablePath ? { executablePath } : {}),
           args: [
             '--disable-blink-features=AutomationControlled',
             `--user-agent=${DEFAULT_USER_AGENT}`,
@@ -718,7 +820,7 @@ export class StagehandBrowserService implements OnModuleDestroy {
         return { stagehand, tempProfileDir };
       } catch (err) {
         fs.rmSync(tempProfileDir, { recursive: true, force: true });
-        throw err;
+        throw formatBrowserLaunchError(err);
       }
     };
 
@@ -735,7 +837,7 @@ export class StagehandBrowserService implements OnModuleDestroy {
       if (PROFILE_IN_USE_RE.test(msg)) {
         return launchTempProfile('exit code 21 / perfil bloqueado');
       }
-      throw err;
+      throw formatBrowserLaunchError(err);
     }
   }
 
