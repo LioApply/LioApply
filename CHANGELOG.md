@@ -5,6 +5,15 @@ All notable changes to **LioApply** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.6] - 2026-12-24
+
+### Added
+- **Automatic On-Demand Typst Binary Installation (#59):** Added `resolveTypstDownloadInfo()` and `TypstCompilerService.ensureTypstBinary()` (`src/services/cv/typst-compiler.service.ts`, `src/interfaces/cv/typst.interface.ts`) to automatically download and extract the official Typst binary into `~/.lioapply/bin/` on Linux (`x64`/`arm64`), macOS (`x64`/`arm64`), and Windows (`x64`), respecting `TYPST_BIN`, system `PATH`, concurrency deduplication, and opt-out via `LIOAPPLY_SKIP_TYPST_DOWNLOAD=1`.
+- **Automatic Chromium Installation & On-Demand Fallback (#60):** Added `StagehandBrowserService.ensureChromiumExecutable()` and `formatBrowserLaunchError()` (`src/services/browser/stagehand-browser.service.ts`) to detect existing Chromium binaries, install Playwright Chromium on demand when missing (with concurrency deduplication and opt-out via `LIOAPPLY_SKIP_BROWSER_DOWNLOAD` / `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD`), pass `executablePath` explicitly to `localBrowser.launch()`, and surface actionable `npx playwright install-deps chromium` guidance when Linux shared libraries are missing.
+
+### Fixed
+- **Non-TTY `postinstall` Chromium Download (#60):** Removed the `!process.stdout.isTTY` skip condition in `scripts/postinstall.js` so `npm i -g lioapply`, `pnpm`, and `bun` install Chromium automatically while preserving `CI`, opt-out env flags, `.git` checkout skip, and pre-existing Chromium checks.
+
 ## [1.0.5] - 2026-12-21
 
 ### Added
