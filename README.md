@@ -152,7 +152,9 @@ WHATSAPP_NUMBER=5511999999999
 ```
 
 #### Comandos de Execução
-- **Daemon do agente (WhatsApp + `/board` + cron dinâmico):** `pnpm run start:agent` (ou `lioapply start`)
+- **Daemon do agente em container Docker (sobrevive ao encerramento do SSH):** `lioapply start` (use `--build` para buildar localmente ou `--foreground` para rodar direto no host)
+  - Ver logs: `lioapply logs` (`--no-follow`, `--tail N`)
+  - Parar: `lioapply stop` (ou `lioapply stop --all` para encerrar também PostgreSQL e Evolution API)
 - **CLI interativa / Agente:** `node dist/cli.js` (ou `lioapply`)
 - **Busca agêntica one-shot:** `pnpm run search`
 - **Listener WhatsApp + Dashboard `/board`:** `pnpm run listen`

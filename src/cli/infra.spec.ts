@@ -1,5 +1,6 @@
 import { getEvolutionBaseUrl } from '../utils/evolution';
 import {
+  buildDaemonComposeArgs,
   configureEvolutionWebhook,
   resolveEvolutionWebhookUrl,
   resolveHostEvolutionUrl,
@@ -153,6 +154,68 @@ describe('CLI infra host resolution', () => {
       process.env.EVOLUTION_API_URL = 'http://evolution-api:8080';
       process.env.evolutionApiUrl = 'https://evolution-api:8080';
       expect(getEvolutionBaseUrl()).toBe('http://localhost:8080');
+    });
+  });
+
+  describe('buildDaemonComposeArgs', () => {
+    it('uses default compose args when local Dockerfile is present', () => {
+      expect(
+        buildDaemonComposeArgs({
+          composeFile: '/app/docker-compose.yml',
+          envFile: '/app/.env',
+          hostHome: '/home/user/.lioapply',
+          hasLocalDockerfile: true,
+        }),
+      ).toEqual([
+        '-f',
+        '/app/docker-compose.yml',
+        '--env-file',
+        '/app/.env',
+        'up',
+        '-d',
+        'lioapply',
+      ]);
+    });
+
+    it('adds --build when build option is requested', () => {
+      expect(
+        buildDaemonComposeArgs({
+          composeFile: '/app/docker-compose.yml',
+          envFile: '/app/.env',
+          hostHome: '/home/user/.lioapply',
+          build: true,
+          hasLocalDockerfile: true,
+        }),
+      ).toEqual([
+        '-f',
+        '/app/docker-compose.yml',
+        '--env-file',
+        '/app/.env',
+        'up',
+        '-d',
+        '--build',
+        'lioapply',
+      ]);
+    });
+
+    it('adds --no-build when running without a local Dockerfile (global npm install)', () => {
+      expect(
+        buildDaemonComposeArgs({
+          composeFile: '/usr/lib/node_modules/lioapply/docker-compose.yml',
+          envFile: '/home/user/.env',
+          hostHome: '/home/user/.lioapply',
+          hasLocalDockerfile: false,
+        }),
+      ).toEqual([
+        '-f',
+        '/usr/lib/node_modules/lioapply/docker-compose.yml',
+        '--env-file',
+        '/home/user/.env',
+        'up',
+        '-d',
+        '--no-build',
+        'lioapply',
+      ]);
     });
   });
 });

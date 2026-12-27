@@ -133,7 +133,7 @@ src/
 ## 4. Workflows & Commands
 
 - **Interactive Agent CLI:** `lioapply`
-- **Unified Agent Daemon (HTTP + WhatsApp + Cron):** `lioapply start` (or `lioapply listen`, sets `LIOAPPLY_DAEMON_MODE=1`, runs `AgentSchedulerService` with hot-reload from `~/.lioapply/config.yaml` via `LioApplyHomeService.onConfigUpdated`)
+- **Unified Agent Daemon (Dockerized by default: HTTP + WhatsApp + Cron):** `lioapply start` (runs `lioapply-agent` container in background via `docker compose` mounting `~/.lioapply` and using `ghcr.io/lioapply/lioapply:latest`; use `--build` to rebuild locally, `--foreground`/`--local` to run directly on host, `lioapply stop [--all]` to stop, `lioapply logs [--no-follow] [--tail N]` to inspect logs)
 - **One-Shot Agentic Search + Digest:** `lioapply search` (`TaskService.runAgenticSearch()`)
 - **Agentic Apply (delegated to `LioAgentService`):** `lioapply apply <ID|url> [--confirm]`
 - **On-Demand CV Optimization:** `lioapply cv <ID|url|description>`

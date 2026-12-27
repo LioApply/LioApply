@@ -20,7 +20,7 @@ fi
 LOG_FILE="$PROJECT_DIR/cron.log"
 LISTENER_LOG="$PROJECT_DIR/listener.log"
 PID_FILE="$PROJECT_DIR/.lioapply-daemon.pid"
-DAEMON_PATTERN="^node .*dist/(main|cli)\.js (--listen|start)$"
+DAEMON_PATTERN="^node .*dist/(main|cli)\.js (--listen|start( --foreground)?)$"
 
 # Função para garantir que o daemon unificado (`dist/cli.js start`) esteja rodando
 ensure_daemon() {
@@ -60,7 +60,7 @@ ensure_daemon() {
         export WEBHOOK_HOST_IP="$GATEWAY_IP"
 
         echo "🤖 [$(date '+%Y-%m-%d %H:%M:%S')] Iniciando daemon LioApply (WhatsApp + /board + cron agêntico, Gateway: $WEBHOOK_HOST_IP)..." >> "$LISTENER_LOG"
-        nohup node "$PROJECT_DIR/dist/cli.js" start >> "$LISTENER_LOG" 2>&1 < /dev/null &
+        nohup node "$PROJECT_DIR/dist/cli.js" start --foreground >> "$LISTENER_LOG" 2>&1 < /dev/null &
         echo $! > "$PID_FILE"
     fi
 }

@@ -1,6 +1,13 @@
 import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as net from 'node:net';
+import * as path from 'node:path';
+import {
+  DaemonContainerOptions,
+  DaemonStopOptions,
+} from '../interfaces/cli/cli.interface';
+
+export const LIOAPPLY_CONTAINER_NAME = 'lioapply-agent';
 
 const DOCKER_EVOLUTION_HOSTS = new Set(['evolution-api', 'evolution_api']);
 
@@ -182,6 +189,127 @@ export async function startInfraContainers(
     };
   }
   return { ok: true };
+}
+
+/** Builds `docker compose` arguments to start the `lioapply` daemon container. */
+export function buildDaemonComposeArgs(
+  options: DaemonContainerOptions,
+): string[] {
+  const extra: string[] = [];
+  if (options.build) {
+    extra.push('--build');
+  } else if (options.hasLocalDockerfile === false) {
+    extra.push('--no-build');
+  }
+  return [
+    '-f',
+    options.composeFile,
+    '--env-file',
+    options.envFile,
+    'up',
+    '-d',
+    ...extra,
+    'lioapply',
+  ];
+}
+
+/** Starts the `lioapply-agent` container in the background via Docker Compose. */
+export async function startDaemonContainer(
+  options: DaemonContainerOptions,
+  onOutput?: (line: string) => void,
+): Promise<{ ok: boolean; error?: string }> {
+  fs.mkdirSync(options.hostHome, { recursive: true });
+  const hasLocalDockerfile =
+    options.hasLocalDockerfile ??
+    fs.existsSync(path.join(path.dirname(options.composeFile), 'Dockerfile'));
+  const args = buildDaemonComposeArgs({ ...options, hasLocalDockerfile });
+  const env = {
+    ...process.env,
+    LIOAPPLY_ENV_FILE: options.envFile,
+    LIOAPPLY_HOST_HOME: options.hostHome,
+  };
+  let res = await runCaptured('docker', ['compose', ...args], onOutput, env);
+  if (res.error) res = await runCaptured('docker-compose', args, onOutput, env);
+
+  if (res.error) {
+    return {
+      ok: false,
+      error: `Docker não encontrado ou indisponível (${res.error.message}). Instale o Docker/Docker Compose para rodar em container.`,
+    };
+  }
+  if (res.status !== 0) {
+    const tail = res.output
+      .trim()
+      .split(/[\r\n]+/)
+      .slice(-8)
+      .join('\n');
+    return {
+      ok: false,
+      error: `docker compose retornou código ${res.status ?? 1}.${tail ? `\n${tail}` : ''}`,
+    };
+  }
+  return { ok: true };
+}
+
+/** Stops the `lioapply-agent` container (or the whole stack when `all` is true). */
+export async function stopDaemonContainer(
+  options: DaemonStopOptions,
+): Promise<{ ok: boolean; error?: string }> {
+  let res: { status: number | null; output: string; error?: Error };
+  if (options.composeFile) {
+    const envArgs = options.envFile ? ['--env-file', options.envFile] : [];
+    const subArgs = options.all ? ['down'] : ['stop', 'lioapply'];
+    const args = ['-f', options.composeFile, ...envArgs, ...subArgs];
+    const env = options.envFile
+      ? { ...process.env, LIOAPPLY_ENV_FILE: options.envFile }
+      : process.env;
+    res = await runCaptured('docker', ['compose', ...args], undefined, env);
+    if (res.error) {
+      res = await runCaptured('docker-compose', args, undefined, env);
+    }
+  } else {
+    res = await runCaptured('docker', ['stop', LIOAPPLY_CONTAINER_NAME]);
+  }
+
+  if (res.error) {
+    return {
+      ok: false,
+      error: `Docker não encontrado ou indisponível (${res.error.message}).`,
+    };
+  }
+  if (res.status !== 0) {
+    const tail = res.output
+      .trim()
+      .split(/[\r\n]+/)
+      .slice(-8)
+      .join('\n');
+    return {
+      ok: false,
+      error: `Falha ao parar container (código ${res.status ?? 1}).${tail ? `\n${tail}` : ''}`,
+    };
+  }
+  return { ok: true };
+}
+
+/** Streams logs from the `lioapply-agent` container directly to the terminal. */
+export function streamDaemonLogs(options: {
+  follow: boolean;
+  tail: number;
+}): Promise<number> {
+  const args = ['logs', '--tail', String(options.tail)];
+  if (options.follow) args.push('-f');
+  args.push(LIOAPPLY_CONTAINER_NAME);
+
+  return new Promise((resolve) => {
+    const child = spawn('docker', args, { stdio: 'inherit' });
+    child.once('error', (error) => {
+      process.stderr.write(
+        `❌ Docker não encontrado ou indisponível (${error.message}).\n`,
+      );
+      resolve(1);
+    });
+    child.once('close', (code) => resolve(code ?? 0));
+  });
 }
 
 async function pollUntil(

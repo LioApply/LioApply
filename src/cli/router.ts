@@ -1,9 +1,18 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import {
   CliParseOptions,
   ParsedCliCommand,
 } from '../interfaces/cli/cli.interface';
+import { ensureBaselineEnv, resolveBundledFile } from './env-setup';
+import {
+  isRunningInDocker,
+  LIOAPPLY_CONTAINER_NAME,
+  startDaemonContainer,
+  stopDaemonContainer,
+  streamDaemonLogs,
+} from './infra';
 
 const extractFlagTarget = (
   args: string[],
@@ -45,7 +54,31 @@ export function parseCliArgs(
     return { command: 'mcp' };
   }
   if (first === 'start' || first === 'daemon') {
-    return { command: 'start' };
+    const foreground =
+      rest.includes('--foreground') ||
+      rest.includes('--local') ||
+      rest.includes('-f');
+    const build = rest.includes('--build');
+    return { command: 'start', foreground, build };
+  }
+  if (first === 'stop') {
+    return { command: 'stop', all: rest.includes('--all') };
+  }
+  if (first === 'logs') {
+    const follow = !rest.includes('--no-follow');
+    let tail = 100;
+    const tailEq = rest.find((a) => a.startsWith('--tail='));
+    if (tailEq) {
+      const parsedTail = Number(tailEq.slice('--tail='.length));
+      if (Number.isInteger(parsedTail) && parsedTail > 0) tail = parsedTail;
+    } else {
+      const tailIdx = rest.indexOf('--tail');
+      if (tailIdx !== -1 && rest[tailIdx + 1]) {
+        const parsedTail = Number(rest[tailIdx + 1]);
+        if (Number.isInteger(parsedTail) && parsedTail > 0) tail = parsedTail;
+      }
+    }
+    return { command: 'logs', follow, tail };
   }
   if (first === 'listen' || args.includes('--listen')) {
     return { command: 'listen' };
@@ -117,7 +150,9 @@ export function formatHelpText(version: string): string {
     '  lioapply <comando> [opções]',
     '',
     'Comandos:',
-    '  start                         Inicia o daemon do agente (webhook WhatsApp, /board e cron de busca agêntica)',
+    '  start [--foreground] [--build]  Inicia o daemon do agente em container Docker (ou local com --foreground)',
+    '  stop [--all]                  Para o container do agente (use --all para parar também Postgres e Evolution)',
+    '  logs [--no-follow] [--tail N] Exibe os logs do container do agente',
     '  search                        Executa uma busca agêntica one-shot com Stagehand',
     '  cv <id|url|descrição>         Gera currículo ATS personalizado em PDF via Typst',
     '  apply <id|url> [--confirm]    Delega candidatura ao agente Lio (Stagehand)',
@@ -155,6 +190,85 @@ export async function runCliEntry(
   if (parsed.command === 'interactive') {
     const { runInteractiveCli } = await import('./interactive.js');
     await runInteractiveCli();
+    return;
+  }
+
+  if (
+    parsed.command === 'start' &&
+    !parsed.foreground &&
+    !isRunningInDocker()
+  ) {
+    const cwd = process.cwd();
+    const { path: envFile } = ensureBaselineEnv(cwd);
+    const composeFile = resolveBundledFile('docker-compose.yml', cwd);
+    if (!composeFile) {
+      process.stderr.write(
+        '❌ Arquivo docker-compose.yml não encontrado. Use "lioapply start --foreground" para rodar localmente.\n',
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const hostHome = path.resolve(
+      process.env.LIOAPPLY_HOME || path.join(os.homedir(), '.lioapply'),
+    );
+    process.stdout.write(
+      '🐳 Subindo LioApply em container Docker em background...\n',
+    );
+    const res = await startDaemonContainer({
+      composeFile,
+      envFile,
+      hostHome,
+      build: parsed.build,
+    });
+    if (!res.ok) {
+      process.stderr.write(
+        `❌ ${res.error}\n💡 Para rodar sem Docker, use: lioapply start --foreground\n`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const port = process.env.PORT || '3000';
+    process.stdout.write(
+      [
+        `✅ Container "${LIOAPPLY_CONTAINER_NAME}" ativo em background (continua rodando após encerrar o SSH).`,
+        `   Board: http://localhost:${port}/board`,
+        '   Logs:  lioapply logs',
+        '   Parar: lioapply stop',
+        '   Local: lioapply start --foreground',
+        '',
+      ].join('\n'),
+    );
+    return;
+  }
+
+  if (parsed.command === 'stop') {
+    const cwd = process.cwd();
+    const composeFile = resolveBundledFile('docker-compose.yml', cwd);
+    const envPath = path.join(cwd, '.env');
+    const res = await stopDaemonContainer({
+      composeFile,
+      envFile: fs.existsSync(envPath) ? envPath : undefined,
+      all: parsed.all,
+    });
+    if (!res.ok) {
+      process.stderr.write(`❌ ${res.error}\n`);
+      process.exitCode = 1;
+      return;
+    }
+    process.stdout.write(
+      parsed.all
+        ? '🛑 Stack LioApply (agente, PostgreSQL e Evolution API) encerrada.\n'
+        : `🛑 Container "${LIOAPPLY_CONTAINER_NAME}" parado.\n`,
+    );
+    return;
+  }
+
+  if (parsed.command === 'logs') {
+    const code = await streamDaemonLogs({
+      follow: parsed.follow,
+      tail: parsed.tail,
+    });
+    if (code !== 0) process.exitCode = code;
     return;
   }
 

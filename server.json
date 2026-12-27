@@ -1,0 +1,29 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.jose15000/lioapply",
+  "title": "LioApply",
+  "description": "Local-first AI career agent with 21 MCP tools: job dedupe/filter, Typst ATS CVs & tracking.",
+  "repository": {
+    "url": "https://github.com/LioApply/LioApply",
+    "source": "github"
+  },
+  "version": "1.0.7",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "lioapply",
+      "version": "1.0.7",
+      "runtimeHint": "npx",
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ],
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

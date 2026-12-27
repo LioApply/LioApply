@@ -4,6 +4,8 @@ export type CliCommandName =
   | 'cv'
   | 'apply'
   | 'start'
+  | 'stop'
+  | 'logs'
   | 'listen'
   | 'mcp'
   | 'help'
@@ -19,15 +21,31 @@ export type ParsedCliCommand =
       command:
         | 'interactive'
         | 'search'
-        | 'start'
         | 'listen'
         | 'mcp'
         | 'help'
         | 'version';
     }
+  | { command: 'start'; foreground: boolean; build: boolean }
+  | { command: 'stop'; all: boolean }
+  | { command: 'logs'; follow: boolean; tail: number }
   | { command: 'cv'; target: string }
   | { command: 'apply'; target: string; confirm: boolean }
   | { command: 'unknown'; unknownArg: string };
+
+export interface DaemonContainerOptions {
+  composeFile: string;
+  envFile: string;
+  hostHome: string;
+  build?: boolean;
+  hasLocalDockerfile?: boolean;
+}
+
+export interface DaemonStopOptions {
+  composeFile?: string | null;
+  envFile?: string;
+  all?: boolean;
+}
 
 export type ColorDepth = 'truecolor' | '256' | 'none';
 

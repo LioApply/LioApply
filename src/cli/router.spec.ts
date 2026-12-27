@@ -23,9 +23,52 @@ describe('CLI Router (parseCliArgs)', () => {
     expect(parseCliArgs(['version'])).toEqual({ command: 'version' });
   });
 
-  it('parses start, daemon, search, listen, and mcp subcommands and legacy flags', () => {
-    expect(parseCliArgs(['start'])).toEqual({ command: 'start' });
-    expect(parseCliArgs(['daemon'])).toEqual({ command: 'start' });
+  it('parses start, daemon, stop, logs, search, listen, and mcp subcommands and legacy flags', () => {
+    expect(parseCliArgs(['start'])).toEqual({
+      command: 'start',
+      foreground: false,
+      build: false,
+    });
+    expect(parseCliArgs(['daemon'])).toEqual({
+      command: 'start',
+      foreground: false,
+      build: false,
+    });
+    expect(parseCliArgs(['start', '--foreground'])).toEqual({
+      command: 'start',
+      foreground: true,
+      build: false,
+    });
+    expect(parseCliArgs(['start', '--local'])).toEqual({
+      command: 'start',
+      foreground: true,
+      build: false,
+    });
+    expect(parseCliArgs(['start', '--build'])).toEqual({
+      command: 'start',
+      foreground: false,
+      build: true,
+    });
+    expect(parseCliArgs(['stop'])).toEqual({ command: 'stop', all: false });
+    expect(parseCliArgs(['stop', '--all'])).toEqual({
+      command: 'stop',
+      all: true,
+    });
+    expect(parseCliArgs(['logs'])).toEqual({
+      command: 'logs',
+      follow: true,
+      tail: 100,
+    });
+    expect(parseCliArgs(['logs', '--no-follow', '--tail', '50'])).toEqual({
+      command: 'logs',
+      follow: false,
+      tail: 50,
+    });
+    expect(parseCliArgs(['logs', '--tail=25'])).toEqual({
+      command: 'logs',
+      follow: true,
+      tail: 25,
+    });
     expect(parseCliArgs(['search'])).toEqual({ command: 'search' });
     expect(parseCliArgs(['listen'])).toEqual({ command: 'listen' });
     expect(parseCliArgs(['--listen'])).toEqual({ command: 'listen' });
@@ -86,7 +129,16 @@ describe('CLI Router (parseCliArgs)', () => {
     expect(version).toMatch(/^\d+\.\d+\.\d+/);
     const help = formatHelpText(version);
     expect(help).toContain(`LioApply v${version}`);
-    for (const cmd of ['search', 'cv', 'apply', 'listen', 'mcp']) {
+    for (const cmd of [
+      'start',
+      'stop',
+      'logs',
+      'search',
+      'cv',
+      'apply',
+      'listen',
+      'mcp',
+    ]) {
       expect(help).toContain(cmd);
     }
   });

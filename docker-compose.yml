@@ -1,12 +1,13 @@
 services:
   lioapply:
+    image: ${LIOAPPLY_IMAGE:-ghcr.io/lioapply/lioapply:latest}
     build:
       context: .
       dockerfile: Dockerfile
     container_name: lioapply-agent
-    command: ["node", "dist/cli", "start"]
+    command: ["node", "dist/cli", "start", "--foreground"]
     ports:
-      - "3000:3000"
+      - "${PORT:-3000}:3000"
     env_file:
       - path: ${LIOAPPLY_ENV_FILE:-.env}
         required: false
@@ -17,16 +18,16 @@ services:
       - evolutionApiUrl=http://evolution-api:8080
       - EVOLUTION_API_URL=http://evolution-api:8080
       - WEBHOOK_PUBLIC_URL=http://lioapply:3000/webhook/evolution
-    restart: always
+    restart: unless-stopped
     volumes:
-      - lioapply_data:/data/lioapply
+      - ${LIOAPPLY_HOST_HOME:-$HOME/.lioapply}:/data/lioapply
     networks:
       - evolution-net
     depends_on:
       evolution-api:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3000/health"]
+      test: ["CMD-SHELL", "curl -fsS http://localhost:3000/health || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -102,7 +103,6 @@ services:
       - evolution-net
 
 volumes:
-  lioapply_data:
   evolution_instances:
   postgres_data:
   pgadmin_data:
