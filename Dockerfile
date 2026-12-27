@@ -5,6 +5,7 @@ FROM mcr.microsoft.com/playwright:v1.60.0-noble AS base
 
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 
 WORKDIR /usr/src/app
 
@@ -37,6 +38,7 @@ FROM base AS build
 COPY --from=deps /pnpm /pnpm
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY scripts/postinstall.js ./scripts/postinstall.js
 
 RUN pnpm install --offline --frozen-lockfile
 
@@ -52,6 +54,7 @@ FROM base AS prod-deps
 COPY --from=deps /pnpm /pnpm
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY scripts/postinstall.js ./scripts/postinstall.js
 
 RUN pnpm install --prod --offline --frozen-lockfile
 
