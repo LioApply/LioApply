@@ -2,6 +2,9 @@
   <img width="1600" height="400" alt="readme-banner" src="https://github.com/user-attachments/assets/39cac228-a045-4346-ace1-72122fc7ab49" />
 </p>
 
+[![LioApply MCP server](https://glama.ai/mcp/servers/LioApply/mcp/badges/score.svg)](https://glama.ai/mcp/servers/LioApply/mcp)
+
+
 # 🦁 LioApply
 
 **LioApply** é um **agente autônomo de carreira 100% Open-Source** desenvolvido em **NestJS + TypeScript**, acessível via **CLI interativa** e **WhatsApp**, com **navegador próprio (Stagehand)** para busca agêntica de vagas, **Safe Login local**, **otimização de currículos ATS em PDF (via Typst)** e **acompanhamento de candidaturas (`/board`)**.
