@@ -172,6 +172,9 @@ export class ClassifierService implements OnModuleInit {
         ? yaml.fallbackProviders
         : homeFallbacks);
 
+    const primary = this.providers.find((p) => p.id === primaryId);
+    if (primary?.explicitOnly && !explicitList?.length) return [];
+
     const candidateIds: string[] = explicitList?.length
       ? explicitList.map((x) =>
           x.trim().toLowerCase() === 'systemone'
@@ -181,6 +184,7 @@ export class ClassifierService implements OnModuleInit {
       : [
           ...AUTO_PRIORITY,
           ...this.providers
+            .filter((p) => !p.explicitOnly)
             .map((p) => p.id)
             .filter((pid) => !AUTO_PRIORITY.includes(pid)),
         ];

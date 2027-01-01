@@ -329,6 +329,7 @@ export class EmailSyncService {
       .filter(
         (p) =>
           p.supportsChat !== false &&
+          !p.explicitOnly &&
           p.isConfigured() &&
           p.resolveChatConfig &&
           p.chatCompletion,

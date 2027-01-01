@@ -76,7 +76,7 @@ export class AgentLlmService {
 
     const body = {
       model,
-      temperature: 0.2,
+      ...(preset.useCompletionLimit ? {} : { temperature: 0.2 }),
       messages: messages.map((m) => ({
         role: m.role,
         content: m.content,

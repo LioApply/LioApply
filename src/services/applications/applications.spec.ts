@@ -348,6 +348,7 @@ describe('Job Application Tracking, Board & IMAP Email Sync (#16)', () => {
         }),
       );
 
+      const optInChat = jest.fn();
       const mockLlmProvider = {
         id: 'groq',
         supportsChat: true,
@@ -366,7 +367,14 @@ describe('Job Application Tracking, Board & IMAP Email Sync (#16)', () => {
         trackingWithHistory,
         { sendMessage } as unknown as WhatsappService,
         mockHistory,
-        [mockLlmProvider as any],
+        [
+          {
+            ...mockLlmProvider,
+            explicitOnly: true,
+            chatCompletion: optInChat,
+          } as any,
+          mockLlmProvider as any,
+        ],
       );
 
       const inbox = [
@@ -396,6 +404,7 @@ describe('Job Application Tracking, Board & IMAP Email Sync (#16)', () => {
 
       // Notice: job_applications starts completely EMPTY — agent discovers both automatically!
       const res = await emailSync.syncInbox(async () => inbox);
+      expect(optInChat).not.toHaveBeenCalled();
       expect(chatCompletion).toHaveBeenCalledTimes(1);
       // Bank invoice (uid 203) was dropped by zero-cost pre-filter before hitting LLM
       expect(chatCompletion.mock.calls[0][0][1].content).not.toContain(
