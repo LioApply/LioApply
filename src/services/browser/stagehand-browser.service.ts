@@ -217,6 +217,16 @@ export class StagehandBrowserService implements OnModuleDestroy {
       }
     }
 
+    if (provider === 'openai') {
+      const preset = BUILTIN_PROVIDER_PRESETS.find((p) => p.id === provider);
+      const apiKey = firstEnv(preset?.keyEnvs);
+      if (!preset || !apiKey) return undefined;
+      return { modelName: `openai/${cfg.ai.model || preset.model}`, apiKey };
+    }
+    if (provider === 'deftrouter') {
+      return this.createOpenAiClientLlm(provider, cfg.ai.model);
+    }
+
     // OpenRouter, NVIDIA NIM, Ollama, or fallback when primary provider key is absent
     const openAiProvider =
       provider === 'openrouter' ||
@@ -260,7 +270,7 @@ export class StagehandBrowserService implements OnModuleDestroy {
   }
 
   private createOpenAiClientLlm(
-    provider: 'openrouter' | 'nvidia' | 'ollama',
+    provider: 'openrouter' | 'nvidia' | 'ollama' | 'deftrouter',
     modelOverride?: string,
   ): { generate: (req: any) => Promise<any> } | undefined {
     const preset = BUILTIN_PROVIDER_PRESETS.find((p) => p.id === provider);
@@ -310,7 +320,11 @@ export class StagehandBrowserService implements OnModuleDestroy {
             'Content-Type': 'application/json',
             ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
           },
-          body: JSON.stringify({ model, temperature: 0, messages }),
+          body: JSON.stringify({
+            model,
+            ...(preset.useCompletionLimit ? {} : { temperature: 0 }),
+            messages,
+          }),
           signal: AbortSignal.timeout(45000),
         });
         if (!res.ok) {

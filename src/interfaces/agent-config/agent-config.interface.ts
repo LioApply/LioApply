@@ -3,6 +3,8 @@ export type AgentAiProvider =
   | 'gemini'
   | 'openrouter'
   | 'nvidia'
+  | 'openai'
+  | 'deftrouter'
   | 'ollama';
 
 export type AgentClassifierProvider = AgentAiProvider | 'jev' | 'auto';

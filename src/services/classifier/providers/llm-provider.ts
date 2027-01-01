@@ -25,6 +25,7 @@ const PROTOCOL_ADAPTERS: Record<ProviderProtocol, ProtocolAdapter> = {
         apiKey: apiKey || def.id,
         model,
         providerName: def.label,
+        useCompletionLimit: def.useCompletionLimit,
         extraHeaders: def.headers,
       }),
       name: `${def.id} (${model})`,
@@ -38,7 +39,7 @@ const PROTOCOL_ADAPTERS: Record<ProviderProtocol, ProtocolAdapter> = {
         {
           model: cfg.model,
           messages,
-          temperature: 0.3,
+          ...(cfg.useCompletionLimit ? {} : { temperature: 0.3 }),
           ...(cfg.provider !== 'openrouter'
             ? { response_format: { type: 'json_object' } }
             : { reasoning: { effort: 'none', exclude: true } }),
@@ -109,9 +110,11 @@ const PROTOCOL_ADAPTERS: Record<ProviderProtocol, ProtocolAdapter> = {
 export class LlmProvider implements ClassifierProvider {
   readonly id: string;
   readonly supportsChat: boolean;
+  readonly explicitOnly: boolean;
 
   constructor(private readonly def: ProviderDefinition) {
     this.id = def.id;
+    this.explicitOnly = def.explicitOnly ?? false;
     this.supportsChat = def.supportsChat ?? def.protocol !== 'jev';
   }
 
@@ -140,6 +143,7 @@ export class LlmProvider implements ClassifierProvider {
       apiKey,
       model,
       baseUrl,
+      ...(this.def.useCompletionLimit ? { useCompletionLimit: true } : {}),
       ...(this.def.headers ? { extraHeaders: this.def.headers } : {}),
     };
   }
@@ -163,7 +167,9 @@ export class LlmProvider implements ClassifierProvider {
     preferredModel?: string,
   ): ResolvedEndpoint | null {
     const d = this.def;
-    const rawKey = overrides?.apiKey || firstEnv(d.keyEnvs);
+    const rawKey = this.explicitOnly
+      ? firstEnv(d.keyEnvs)
+      : overrides?.apiKey || firstEnv(d.keyEnvs);
     if (d.requiresKey && !rawKey) {
       if (throwOnMissingKey) {
         throw new Error(
@@ -176,7 +182,9 @@ export class LlmProvider implements ClassifierProvider {
       apiKey: rawKey || this.id,
       model:
         overrides?.model || firstEnv(d.modelEnvs) || preferredModel || d.model,
-      baseUrl: overrides?.baseUrl || firstEnv(d.urlEnvs) || d.baseUrl,
+      baseUrl: this.explicitOnly
+        ? d.baseUrl
+        : overrides?.baseUrl || firstEnv(d.urlEnvs) || d.baseUrl,
     };
   }
 }

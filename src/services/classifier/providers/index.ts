@@ -55,6 +55,28 @@ export const BUILTIN_PROVIDER_PRESETS: ProviderDefinition[] = [
     requiresKey: true,
   },
   {
+    id: 'openai',
+    protocol: 'openai-compatible',
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1/chat/completions',
+    model: 'gpt-5.4-mini',
+    keyEnvs: ['OPENAI_API_KEY'],
+    requiresKey: true,
+    explicitOnly: true,
+    useCompletionLimit: true,
+  },
+  {
+    id: 'deftrouter',
+    protocol: 'openai-compatible',
+    label: 'Deftrouter',
+    baseUrl: 'https://api.deftrouter.com/v1/chat/completions',
+    model: 'openai-gpt-5-4-mini',
+    keyEnvs: ['DEFTROUTER_API_KEY'],
+    requiresKey: true,
+    explicitOnly: true,
+    useCompletionLimit: true,
+  },
+  {
     id: 'ollama',
     protocol: 'openai-compatible',
     label: 'Local/OpenAI (ollama)',
@@ -83,7 +105,9 @@ export function createProviders(
     const id = rawId.trim().toLowerCase();
     if (!id || !entry || typeof entry !== 'object') continue;
 
-    const base = defs.get(id);
+    const preset = defs.get(id);
+    // Configurações personalizadas preexistentes não herdam chaves dos novos serviços.
+    const base = preset?.explicitOnly ? undefined : preset;
     const keyEnvs = entry.keyEnvs?.length
       ? entry.keyEnvs
       : entry.apiKeyEnv
@@ -103,6 +127,7 @@ export function createProviders(
         entry.requiresKey ?? base?.requiresKey ?? Boolean(keyEnvs?.length),
       headers: entry.headers ?? base?.headers,
       supportsChat: entry.supportsChat ?? base?.supportsChat,
+      useCompletionLimit: entry.useCompletionLimit ?? base?.useCompletionLimit,
     };
     if (merged.baseUrl && merged.model) defs.set(id, merged);
   }

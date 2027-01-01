@@ -31,6 +31,9 @@ export interface ProviderDefinition {
   requiresKey?: boolean;
   headers?: Record<string, string>;
   supportsChat?: boolean;
+  /** Não usar na detecção automática, no fallback implícito ou na leitura de e-mails. */
+  explicitOnly?: boolean;
+  useCompletionLimit?: boolean;
 }
 
 export type ProviderOverrideEntry = Partial<ProviderDefinition> & {
@@ -55,6 +58,7 @@ export interface ChatProviderConfig {
   model: string;
   baseUrl: string;
   extraHeaders?: Record<string, string>;
+  useCompletionLimit?: boolean;
 }
 
 export interface LlmMessage {
@@ -65,6 +69,7 @@ export interface LlmMessage {
 export interface ClassifierProvider {
   readonly id: ClassifierProviderType;
   readonly supportsChat?: boolean;
+  readonly explicitOnly?: boolean;
   /** True quando há credencial no ambiente (usado na auto-detecção). */
   isConfigured(): boolean;
   /** Cria o client System-One, ou `null` se faltar credencial obrigatória. */

@@ -103,7 +103,7 @@ lioapply
 ```
 
 Ao executar `lioapply` sem argumentos, a CLI interativa prepara o ambiente (`~/.lioapply/`), oferece subir os containers opcionais e libera tanto **conversa em linguagem natural com o Lio** quanto os slash commands:
-- `/provider` — Seleciona e configura o provedor de IA (`groq`, `gemini`, `openrouter`, `ollama`)
+- `/provider` — Seleciona e configura o provedor de IA (`groq`, `gemini`, `openrouter`, `nvidia`, `openai`, `deftrouter`, `ollama`)
 - `/login [url]` — Abre o navegador local visível para **Safe Login** (ex.: LinkedIn) salvando cookies apenas na sua máquina
 - `/cv` — Cria/edita seu currículo base em `~/.lioapply/cv.yaml` (ou `/cv <id|url|texto>` para gerar PDF ATS)
 - `/whatsapp_instance` — Verifica e conecta sua instância do WhatsApp na Evolution API, com QR Code no terminal
@@ -129,6 +129,23 @@ O Lio centraliza sua configuração pessoal em `~/.lioapply/` (ou no caminho def
 - `browser-profile/` — Perfil local persistente do Chromium para o Safe Login.
 - `bin/` — Binários gerenciados automaticamente (`typst` e `cloudflared`).
 - `applications.json` — Persistência local de candidaturas quando não há PostgreSQL configurado.
+
+#### Escolher um serviço para adaptar o currículo
+
+Se o provedor gratuito estiver no limite, use `/config cv` para mudar só a adaptação do currículo.
+Selecione o serviço da sua chave e confirme o modelo. Para voltar, repita o comando e escolha o
+provedor anterior.
+
+| Serviço | Chave | Modelo padrão |
+| --- | --- | --- |
+| `openai` | `OPENAI_API_KEY` | `gpt-5.4-mini` |
+| `deftrouter` | `DEFTROUTER_API_KEY` | `openai-gpt-5-4-mini` |
+
+A adaptação envia dados do currículo e da vaga ao serviço escolhido e pode gerar cobrança.
+Essas duas opções usam endereços fixos e chaves próprias. Não reutilizam `CV_BASE_URL` ou
+`CV_API_KEY`. Só entram na classificação ou na adaptação por seleção explícita, inclusive
+como alternativa em `fallbackProviders`. Sem uma lista de alternativas, a falha de uma
+dessas opções interrompe a operação. Para configurar o agente ou o classificador, use `/config`.
 
 #### Configurar o `.env` (Secrets)
 Copie `.env.example` para `.env` e informe as chaves que desejar usar:

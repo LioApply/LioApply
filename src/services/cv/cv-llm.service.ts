@@ -78,6 +78,8 @@ export class CvLlmService {
     const primary = this.resolveProviderAndConfig();
     const cvConfig = this.cvConfigService.getCvOptimizationConfig();
     const explicitList = cvConfig.fallbackProviders;
+    if (primary.provider.explicitOnly && !explicitList?.length)
+      return [primary];
 
     const candidateIds: string[] = explicitList?.length
       ? explicitList.map((id) =>
@@ -88,7 +90,7 @@ export class CvLlmService {
       : [
           ...AUTO_ORDER,
           ...this.providers
-            .filter((p) => p.supportsChat !== false)
+            .filter((p) => !p.explicitOnly && p.supportsChat !== false)
             .map((p) => p.id),
         ];
 
@@ -139,7 +141,7 @@ export class CvLlmService {
         matched?.supportsChat === false)
     ) {
       throw new Error(
-        `Provider "${requested}" é apenas um classificador System-One e não suporta geração de currículo. Use groq, gemini, openrouter, nvidia, ollama ou openai-compatible.`,
+        `Provider "${requested}" é apenas um classificador System-One e não suporta geração de currículo. Use groq, gemini, openrouter, nvidia, openai, deftrouter, ollama ou openai-compatible.`,
       );
     }
 

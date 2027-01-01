@@ -65,6 +65,7 @@ export class OpenAiCompatibleClassifierClient implements SystemOneClient {
       model: string;
       providerName: string;
       extraHeaders?: Record<string, string>;
+      useCompletionLimit?: boolean;
     },
   ) {}
 
@@ -73,15 +74,16 @@ export class OpenAiCompatibleClassifierClient implements SystemOneClient {
   ): Promise<SystemOneResponse<Q>> {
     const { baseUrl, apiKey, model, providerName, extraHeaders } = this.options;
     const count = Object.keys(request.questions).length;
-    const tokenBudgets = isReasoningModel(model)
-      ? [
-          Math.min(4096, Math.max(1024, count * 40 + 800)),
-          Math.min(8192, Math.max(2048, count * 80 + 1500)),
-        ]
-      : [
-          Math.min(1024, Math.max(80, count * 28)),
-          Math.min(4096, Math.max(1024, count * 80)),
-        ];
+    const tokenBudgets =
+      this.options.useCompletionLimit || isReasoningModel(model)
+        ? [
+            Math.min(4096, Math.max(1024, count * 40 + 800)),
+            Math.min(8192, Math.max(2048, count * 80 + 1500)),
+          ]
+        : [
+            Math.min(1024, Math.max(80, count * 28)),
+            Math.min(4096, Math.max(1024, count * 80)),
+          ];
 
     const payload = buildCompactClassifierPayload(request);
     const isOpenRouter = baseUrl.includes('openrouter.ai');
@@ -97,9 +99,9 @@ export class OpenAiCompatibleClassifierClient implements SystemOneClient {
         { Authorization: `Bearer ${apiKey}`, ...extraHeaders },
         {
           model,
-          temperature: 0,
-          top_p: 1,
-          max_tokens: tokenBudgets[attempt],
+          ...(this.options.useCompletionLimit
+            ? { max_completion_tokens: tokenBudgets[attempt] }
+            : { temperature: 0, top_p: 1, max_tokens: tokenBudgets[attempt] }),
           ...(isGroqGptOss ? { reasoning_effort: 'low' } : {}),
           ...(!isOpenRouter && attempt === 0
             ? { response_format: { type: 'json_object' } }
